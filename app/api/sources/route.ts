@@ -2,6 +2,18 @@ import { database } from '@/lib/db';
 import { defaultsForSchool, fetchHtml, supportedBoard } from '@/lib/boards';
 import { normalizeUrl, parseNotices } from '@/lib/campus';
 import { getSchool, sourcesForSchool } from '@/lib/schools';
+import { isAdmin, viewer } from '@/lib/auth';
+import { siteEnv } from '@/lib/env';
+// Board management changes what everyone sees, so only administrators may
+// add or remove boards.
+function denied(request: Request) {
+  const v = viewer(request);
+  if (isAdmin(v, siteEnv())) return null;
+  return json(
+    { error: v ? '관리자만 게시판을 바꿀 수 있어요.' : '로그인이 필요해요.' },
+    v ? 403 : 401,
+  );
+}
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 function sameOrigin(request: Request) {
@@ -28,6 +40,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!sameOrigin(request))
     return json({ error: '허용되지 않은 요청입니다.' }, 403);
+  const deny = denied(request);
+  if (deny) return deny;
   const school = getSchool(new URL(request.url).searchParams.get('school'));
   if (!school) return json({ error: '지원하지 않는 학교입니다.' }, 400);
   const body = (await request.json().catch(() => null)) as {
@@ -106,6 +120,8 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   if (!sameOrigin(request))
     return json({ error: '허용되지 않은 요청입니다.' }, 403);
+  const deny = denied(request);
+  if (deny) return deny;
   const school = getSchool(new URL(request.url).searchParams.get('school'));
   if (!school) return json({ error: '지원하지 않는 학교입니다.' }, 400);
   const id = Number(new URL(request.url).searchParams.get('id'));

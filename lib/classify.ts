@@ -109,8 +109,16 @@ export function displayTitle(raw: string) {
   s = s
     // Remove "(마감)" — status is shown separately.
     .replace(/[([]\s*마감\s*[)\]]/g, ' ')
+    .replace(/[★☆]/g, ' ')
     // Years with optional suffix, including academic year forms like 2027.1학기.
-    .replace(/(?<![\d])20\d{2}\s*(?:학년도|년도|년)?(?:\s*[.·\-]\s*(?=[12]\s*학기))?/g, ' ')
+    .replace(/(?<![\d])20\d{2}\s*(?:학년도|년도|년)?(?:\s*[.·-]\s*(?=[12]\s*학기))?/g, ' ')
+    // Parenthesised application periods, even with weekday brackets inside:
+    // (7/10(금)~7/15(수) 18:00까지), (~7/18 (목) 18:00까지)
+    .replace(
+      /\((?=(?:[^()]|\([^()]*\))*\d{1,2}[./]\s*\d{1,2})(?=(?:[^()]|\([^()]*\))*(?:[~∼]|까지|마감))(?:[^()]|\([^()]*\))*\)/g,
+      ' ',
+    )
+    .replace(/\[(?=[^\]]*\d{1,2}[./]\s*\d{1,2})(?=[^\]]*(?:[~∼]|까지|마감))[^\]]*\]/g, ' ')
     // Dates and deadlines inside brackets: [~1/9], (~1.9), (∼1/9까지)
     .replace(/[([]\s*[~∼]\s*\d{1,2}[./]\s*\d{1,2}[^)\]]*[)\]]/g, ' ')
     .replace(/[:：]?\s*\d{1,2}[./]\s*\d{1,2}\.?\s*(?:\([^)]*\))?\s*(?:\d{1,2}:\d{2})?\s*(?:까지|마감)/g, ' ');
@@ -125,7 +133,9 @@ export function displayTitle(raw: string) {
       .replace(/\)\s*[.·,]+\s*(?=[^\d\s])/g, ') ')
       .replace(/\s+[.·,]+\s+/g, ' ')
       .replace(/\s+([)\]])/g, '$1')
-      .replace(/([([])\s+/g, '$1')
+      .replace(/([([「『《])\s+/g, '$1')
+      .replace(/\s+([」』》])/g, '$1')
+      .replace(/^"\s+/, '"')
       .replace(/\s{2,}/g, ' ')
       .trim();
     if (s === before) break;

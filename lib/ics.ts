@@ -12,7 +12,7 @@ export type CalendarEvent = {
   url: string | null;
 };
 const escape = (s: string) =>
-  s.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 const compact = (date: string) => date.replaceAll('-', '');
 const nextDay = (date: string) => {
   const d = new Date(date + 'T00:00:00Z');

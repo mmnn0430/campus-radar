@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   const url = new URL(request.url);
   const collected =
     url.searchParams.get('collect') !== '0' && (await shouldCollect(db, 1))
-      ? await collectWevity(db, undefined, { pause: 1000, maxRequests: 30 })
+      ? await collectWevity(db, undefined, { pause: 1000, maxRequests: 45, backfillPages: 15 })
       : null;
   const { cards, firstSeen } = await storedCards(db);
   const alerts =

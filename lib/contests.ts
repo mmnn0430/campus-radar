@@ -205,8 +205,9 @@ export function wevityContest(
   const kind: Kind | null =
     c?.kind === '공모전·대회' || c?.kind === '검토 필요'
       ? '공모전·대회'
-      : /공모|콘테스트|대회|챌린지|어워드|award|상\s*$/i.test(title) &&
-          !c
+      : (!c && /공모|콘테스트|대회|챌린지|어워드|어워즈|award|상\s*$|사진전/i.test(title)) ||
+          // "신인상 모집" reads like a program by its 모집, but it is an award.
+          (c?.kind === '교내 프로그램' && /어워드|어워즈|award|신인상|문학상|상\s*모집\s*$/i.test(title))
         ? '공모전·대회'
         : null;
   if (!kind) return null;

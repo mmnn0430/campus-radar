@@ -194,7 +194,13 @@ export type RunSummary = {
 export async function collectWevity(
   db: DB,
   fetcher: Fetcher = wevityFetcher,
-  opts: { today?: string; now?: string; pause?: number; maxRequests?: number } = {},
+  opts: {
+    today?: string;
+    now?: string;
+    pause?: number;
+    maxRequests?: number;
+    backfillPages?: number;
+  } = {},
 ): Promise<RunSummary> {
   const today = opts.today || todayKST();
   const now = opts.now || new Date().toISOString();
@@ -220,7 +226,7 @@ export async function collectWevity(
     const pages: string[] = [listUrl(1), listUrl(2), listUrl(3), listUrl(1, 'end')];
     // Backfill closed contests a few pages per run until two years are covered.
     const cursor = Number((await getState(db, 'wevity_end_page')) || '2');
-    const backfill = [cursor, cursor + 1, cursor + 2];
+    const backfill = Array.from({ length: opts.backfillPages ?? 3 }, (_, i) => cursor + i);
     for (const p of backfill) pages.push(listUrl(p, 'end'));
     let oldest = today;
     for (const url of pages) {

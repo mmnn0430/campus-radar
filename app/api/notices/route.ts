@@ -93,6 +93,7 @@ export async function GET(request: Request) {
         ? null
         : '공개 게시판에서 공지 목록을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.',
     },
-    { status: ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } },
+    // External contest listings still answer when the school boards fail.
+    { status: ok || result.contestCards.length ? 200 : 502, headers: { 'Cache-Control': 'no-store' } },
   );
 }

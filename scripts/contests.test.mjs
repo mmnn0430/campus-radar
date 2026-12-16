@@ -46,6 +46,9 @@ test('display titles drop year residue but keep distinguishing parts', () => {
     '[재업](본교 대학원진학예정자)2026.2학기 학부생 학업지원 장학금(G-Link장학금) 신청': '[재업](본교 대학원진학예정자) 2학기 학부생 학업지원 장학금(G-Link장학금) 신청',
     '[신효근 교수] 학부연구생(대학원 진학 예정자) 모집 (마감)': '[신효근 교수] 학부연구생(대학원 진학 예정자) 모집',
     '[영남문화연구원] 제12회 《영호남의 대화》 공동학술대회': '[영남문화연구원] 제12회 《영호남의 대화》 공동학술대회',
+    '[반도체특성화대학사업단] 제6회 PBL 기반 반도체 프로젝트 경진대회 상금 신청 안내(7/10(금)~7/15(수) 18:00까지)': '[반도체특성화대학사업단] 제6회 PBL 기반 반도체 프로젝트 경진대회 상금 신청 안내',
+    '「2026년 오픈소스 개발자대회」 개최 안내': '「오픈소스 개발자대회」 개최 안내',
+    '제2회 골든시스 네트워크 챌린지 [신청: ~ 5.29.(금)]': '제2회 골든시스 네트워크 챌린지',
   };
   for (const [raw, display] of Object.entries(t)) assert.equal(displayTitle(raw), display);
   assert.equal(titleStatus('[신효근 교수] 학부연구생 모집 (마감)'), '마감');
@@ -232,4 +235,9 @@ test('collector stores listings, details and keeps history without test rows', a
   assert.ok(!rows.some((r) => r.id === 'wevity:112688'), 'mentoring program skipped');
   await upsertContest(db, { ...rows[0], id: 'manual:test', test: true }, '2026-12-17T00:00:00Z');
   assert.equal((await loadContests(db)).some((r) => r.id === 'manual:test'), false);
+});
+test('calendar text escapes commas, semicolons and newlines', () => {
+  const ics = buildCalendar([{ uid: 'e', title: 'A, B; C', date: '2027-01-09', kind: '공식', description: '줄1\n줄2', url: null }]);
+  assert.ok(ics.includes('SUMMARY:[공식] A\\, B\\; C'));
+  assert.ok(ics.includes('DESCRIPTION:줄1\\n줄2'));
 });

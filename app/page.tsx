@@ -13,6 +13,10 @@ import { indexPredictionsByDay } from '@/lib/calendar-index';
 import { noticeCategoryView } from '@/lib/notice-filters';
 import { SchoolSwitcher } from '@/components/school-switcher';
 import { InterestSettings } from '@/components/interest-settings';
+import { ContestCardView } from '@/components/contest-card';
+import { AlertSettings } from '@/components/alert-settings';
+import type { ContestCard } from '@/lib/contest-forecast';
+import { KINDS } from '@/lib/classify';
 import { interestMatches, interestPredictions } from '@/lib/interests';
 import {
   defaultSchool,
@@ -68,10 +72,63 @@ type SourceStatus = {
   earliest: string | null;
   latest: string | null;
 };
+type LatestNotice = Notice & {
+  external?: boolean;
+  organizer?: string | null;
+  restriction?: string | null;
+  applyStart?: string | null;
+  applyEnd?: string | null;
+  applyUrl?: string | null;
+  applyStatus?: string;
+};
+type Me = {
+  signedIn: boolean;
+  email: string | null;
+  admin: boolean;
+  adminConfigured: boolean;
+  mailConfigured: boolean;
+  cronConfigured: boolean;
+};
 type Data = {
   schoolId: SchoolId;
   predictions: Prediction[];
-  latest: Notice[];
+  latest: LatestNotice[];
+  contestCards: ContestCard[];
+  contestStats: {
+    series: number;
+    official: number;
+    forecast: number;
+    excludedIrregular: number;
+    insufficient: number;
+    stored: number;
+    open: number;
+    upcoming: number;
+    external: number;
+    fromBoards: number;
+    overrides: number;
+  };
+  backtest: {
+    contests: {
+      field: string;
+      count: number;
+      withinWindow: number;
+      medianAbsErrorDays: number | null;
+      maxAbsErrorDays: number | null;
+    }[];
+  };
+  bySource: Record<string, number>;
+  kindCounts: Record<string, number>;
+  sourceRuns: {
+    source: string;
+    started_at: string;
+    ok: number;
+    listed: number;
+    saved: number;
+    details: number;
+    error: string | null;
+  }[];
+  externalCounts: { source: string; kind: string; n: number; open: number }[];
+  contestsError: string | null;
   collected: number;
   updatedAt: string;
   bodiesChecked: number;
@@ -94,9 +151,36 @@ type Data = {
   sources: SourceStatus[];
   error?: string;
 };
-const categories = ['전체', '공모전', '장학금', '교내 프로그램'];
+const CONTEST = '공모전·대회';
+// Contests first; other kinds are one tap away.
+const categories = [CONTEST, '교내 선발', '장학금', '교내 프로그램', '전체'];
+const historyCategories = [
+  CONTEST,
+  '교내 선발',
+  '장학금',
+  '교내 프로그램',
+  '학술행사',
+  '연구 참여',
+  '결과·안내',
+  '검토 필요',
+  '전체',
+];
 const tone = (kind: string) =>
-  kind === '장학금' ? 'blue' : kind === '공모전' ? 'coral' : 'green';
+  kind === '장학금'
+    ? 'blue'
+    : kind === CONTEST
+      ? 'coral'
+      : kind === '교내 프로그램' || kind === '교내 선발'
+        ? 'green'
+        : 'neutral';
+type Item =
+  | { type: 'contest'; id: string; date: string; card: ContestCard }
+  | { type: 'board'; id: string; date: string; pred: Prediction };
+const kindOf = (i: Item) => (i.type === 'contest' ? CONTEST : i.pred.kind);
+const textOf = (i: Item) =>
+  i.type === 'contest'
+    ? `${i.card.title} ${i.card.organizer || ''} ${i.card.fields || ''} ${i.card.sources.map((s) => s.name).join(' ')}`
+    : i.pred.title + i.pred.source;
 const short = (date: string) => date.slice(5).replace('-', '.');
 const long = (date: string) => date.replaceAll('-', '.');
 const statusLabels: Record<string, string> = {
@@ -150,20 +234,32 @@ const ForecastCard = memo(function ForecastCard({
   return (
     <article className="forecast-card">
       <div className="date-block">
-        <span>예상 게시일</span>
+        <span>{item.window?.center ? '예상 게시일' : '게시 시작 예상'}</span>
         <time dateTime={item.predicted}>{short(item.predicted)}</time>
-        <b>{days === 0 ? '오늘' : days + '일 후'}</b>
+        <b>{days <= 0 ? '곧' : days + '일 후'}</b>
       </div>
       <div className="forecast-body">
         <div className="meta-row">
           <span className={'badge ' + tone(item.kind)}>{item.kind}</span>
           <span>{item.source}</span>
-          <span className="stability">패턴 {item.stability}</span>
+          <span className="stability">{item.stability}</span>
         </div>
         <h3>{item.title}</h3>
         <p className="muted">
-          예상 범위 ±{item.spread}일 · {item.history.length}개 연도 기록 기준
+          {item.window?.text ||
+            `${item.history.length}개 연도 기록 기준`}
+          {' · '}
+          {item.history
+            .map((n) => n.date.slice(0, 4))
+            .reverse()
+            .join('·')}
+          년 게시
         </p>
+        {item.notes?.map((n) => (
+          <p className="small-note warning-text" key={n}>
+            {n}
+          </p>
+        ))}
         {matches.length > 0 && (
           <div className="interest-evidence">
             <p>
@@ -280,12 +376,102 @@ function CampusDashboard({
     [busy, setBusy] = useState(true),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
-  const [kind, setKind] = useState('전체'),
+  const [kind, setKind] = useState(CONTEST),
     [query, setQuery] = useState(''),
     [view, setView] = useState<'list' | 'calendar'>('list');
   const [interestKeywords, setInterestKeywords] = useState<string[]>([]);
   const [interestOnly, setInterestOnly] = useState(false);
-  const [historyKind, setHistoryKind] = useState('전체');
+  const [historyKind, setHistoryKind] = useState(CONTEST);
+  const [me, setMe] = useState<Me | null>(null);
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+  const [overrideBusy, setOverrideBusy] = useState('');
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await fetch('/api/me', { cache: 'no-store' });
+        const m = (await r.json()) as Me;
+        setMe(m);
+        if (m.signedIn) {
+          const sr = await fetch('/api/saved', { cache: 'no-store' });
+          const sd = (await sr.json()) as { saved?: { seriesKey: string }[] };
+          if (sr.ok && sd.saved)
+            setSaved(new Set(sd.saved.map((x) => x.seriesKey)));
+        }
+      } catch {
+        setMe({
+          signedIn: false,
+          email: null,
+          admin: false,
+          adminConfigured: false,
+          mailConfigured: false,
+          cronConfigured: false,
+        });
+      }
+    })();
+  }, []);
+  async function toggleSave(card: ContestCard) {
+    if (!me?.signedIn) {
+      window.location.href = '/signin-with-chatgpt?return_to=/%23forecast';
+      return;
+    }
+    const was = saved.has(card.seriesKey);
+    setSaved((x) => {
+      const n = new Set(x);
+      if (was) n.delete(card.seriesKey);
+      else n.add(card.seriesKey);
+      return n;
+    });
+    try {
+      const r = await fetch(
+        '/api/saved' +
+          (was ? '?seriesKey=' + encodeURIComponent(card.seriesKey) : ''),
+        was
+          ? { method: 'DELETE' }
+          : {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ seriesKey: card.seriesKey, title: card.title }),
+            },
+      );
+      if (!r.ok) throw new Error(((await r.json()) as { error?: string }).error);
+      setMessage(was ? '관심 대회에서 뺐어요.' : '관심 대회로 저장했어요. 일정이 확인되면 알려드려요.');
+    } catch (e) {
+      setSaved((x) => {
+        const n = new Set(x);
+        if (was) n.add(card.seriesKey);
+        else n.delete(card.seriesKey);
+        return n;
+      });
+      setError(e instanceof Error && e.message ? e.message : '저장하지 못했어요.');
+    }
+  }
+  async function overrideKind(n: LatestNotice, nextKind: string) {
+    setOverrideBusy(n.url || n.title);
+    try {
+      const r = await fetch('/api/classify', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: n.url, title: n.title, date: n.date, kind: nextKind }),
+      });
+      const result = (await r.json()) as { error?: string };
+      if (!r.ok) throw new Error(result.error);
+      setData((d) =>
+        d
+          ? {
+              ...d,
+              latest: d.latest.map((x) =>
+                x === n ? { ...x, kind: nextKind as Notice['kind'], overridden: true } : x,
+              ),
+            }
+          : d,
+      );
+      setMessage('분류를 수정했어요. 다시 수집해도 이 분류가 유지돼요.');
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : '분류를 수정하지 못했어요.');
+    } finally {
+      setOverrideBusy('');
+    }
+  }
   const [historyQuery, setHistoryQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const deferredHistoryQuery = useDeferredValue(historyQuery);
@@ -309,6 +495,50 @@ function CampusDashboard({
     [formError, setFormError] = useState(''),
     [saving, setSaving] = useState(false);
   const [remove, setRemove] = useState<SourceStatus | null>(null);
+  const [contestDialog, setContestDialog] = useState(false);
+  const [contestForm, setContestForm] = useState({
+    title: '',
+    organizer: '',
+    url: '',
+    applyUrl: '',
+    postedAt: '',
+    applyStart: '',
+    applyEnd: '',
+    eligibility: '',
+    official: true,
+  });
+  async function saveContest(event: { preventDefault(): void }) {
+    event.preventDefault();
+    setSaving(true);
+    setFormError('');
+    try {
+      const r = await fetch('/api/contests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(contestForm),
+      });
+      const result = (await r.json()) as { error?: string };
+      if (!r.ok) throw new Error(result.error || '저장하지 못했어요.');
+      setContestDialog(false);
+      setContestForm({
+        title: '',
+        organizer: '',
+        url: '',
+        applyUrl: '',
+        postedAt: '',
+        applyStart: '',
+        applyEnd: '',
+        eligibility: '',
+        official: true,
+      });
+      setMessage('공식 공고를 등록했어요. 같은 대회의 예상 카드가 공식 일정으로 바뀌어요.');
+      await sync();
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : '저장하지 못했어요.');
+    } finally {
+      setSaving(false);
+    }
+  }
   const [activeSection, setActiveSection] = useState('forecast');
   useEffect(() => {
     const update = () => {
@@ -369,6 +599,8 @@ function CampusDashboard({
         throw new Error(result.error || '공지 데이터를 불러오지 못했습니다.');
       if (!mounted.current || controller.current !== c) return;
       setData(result);
+      // Boards failed but external contests loaded: keep the data, warn.
+      if (result.error) setError(result.error);
       setMonth((current) =>
         current &&
         current >= result.horizon.start.slice(0, 7) &&
@@ -404,22 +636,50 @@ function CampusDashboard({
   }, [ready, school.id]);
   const today = data?.horizon.start || todayKST();
   const end = data?.horizon.end || addMonths(today, 3);
-  const relevantPredictions = useMemo(
-    () =>
-      interestOnly
-        ? interestPredictions(data?.predictions || [], interestKeywords)
-        : data?.predictions || [],
-    [data, interestOnly, interestKeywords],
-  );
+  // Contest cards (official schedules and application forecasts) and board
+  // posting forecasts share one list, ordered by date.
+  const relevantPredictions = useMemo<Item[]>(() => {
+    const board = interestOnly
+      ? interestPredictions(data?.predictions || [], interestKeywords)
+      : data?.predictions || [];
+    const lower = interestKeywords.map((k) => k.toLowerCase());
+    const contests = (data?.contestCards || []).filter(
+      (c) =>
+        !interestOnly ||
+        lower.some((k) =>
+          `${c.title} ${c.organizer || ''} ${c.fields || ''}`
+            .toLowerCase()
+            .includes(k),
+        ),
+    );
+    return [
+      ...contests.map((card) => ({
+        type: 'contest' as const,
+        id: card.id,
+        date: card.sortDate,
+        card,
+      })),
+      ...board.map((pred) => ({
+        type: 'board' as const,
+        id: pred.id,
+        date: pred.predicted,
+        pred,
+      })),
+    ];
+  }, [data, interestOnly, interestKeywords]);
   const filtered = useMemo(
     () =>
-      relevantPredictions.filter(
-        (p) =>
-          (kind === '전체' || p.kind === kind) &&
-          (p.title + p.source)
-            .toLowerCase()
-            .includes(deferredQuery.trim().toLowerCase()),
-      ),
+      relevantPredictions
+        .filter(
+          (p) =>
+            (kind === '전체' || kindOf(p) === kind) &&
+            textOf(p).toLowerCase().includes(deferredQuery.trim().toLowerCase()),
+        )
+        .sort((a, b) =>
+          a.type === 'contest' && b.type === 'contest'
+            ? 0
+            : a.date.localeCompare(b.date),
+        ),
     [relevantPredictions, kind, deferredQuery],
   );
   const first = new Date((month || today.slice(0, 7)) + '-01');
@@ -428,11 +688,36 @@ function CampusDashboard({
     iso(new Date(+gridStart + i * DAY)),
   );
   const predictionsByDay = useMemo(
-    () => indexPredictionsByDay(filtered),
+    () => indexPredictionsByDay(filtered.map((p) => ({ ...p, predicted: p.date }))),
     [filtered],
   );
   const dayItems = predictionsByDay.get(selectedDay) || [];
-  const monthItems = filtered.filter((p) => p.predicted.startsWith(month));
+  const monthItems = filtered.filter((p) => p.date.startsWith(month));
+  const renderItem = (p: Item) =>
+    p.type === 'contest' ? (
+      <ContestCardView
+        key={p.id}
+        card={p.card}
+        today={today}
+        saved={saved.has(p.card.seriesKey)}
+        canSave={!!me?.signedIn}
+        onToggleSave={(c) => void toggleSave(c)}
+      />
+    ) : (
+      <ForecastCard
+        key={p.id}
+        item={p.pred}
+        today={today}
+        keywords={interestOnly ? interestKeywords : NO_KEYWORDS}
+      />
+    );
+  const reviewQueue = (data?.latest || []).filter(
+    (n) => n.kind === '검토 필요' && !n.external,
+  );
+  const totalRecords = Object.values(data?.bySource || {}).reduce(
+    (a, b) => a + b,
+    0,
+  );
   const connected =
     data?.sources.filter(
       (s) => s.status === 'connected' || s.status === 'partial',
@@ -557,6 +842,14 @@ function CampusDashboard({
           <CircleHelp size={21} />
           <span>예측 방식 알아보기</span>
         </a>
+        {me && !me.signedIn && (
+          <a
+            className="help-link signin-link"
+            href={'/signin-with-chatgpt?return_to=/%23' + activeSection}
+          >
+            <span>로그인</span>
+          </a>
+        )}
       </header>
       <main className="workspace">
         <div className="workspace-topline">
@@ -581,10 +874,10 @@ function CampusDashboard({
             </h1>
             <p>
               {activeSection === 'forecast'
-                ? '공모전부터 장학금까지, 앞으로 3개월을 준비해요.'
+                ? '전국·교내 공모전과 대회의 접수 시작과 마감을 놓치지 마세요.'
                 : activeSection === 'history'
-                  ? '실제 공지를 확인하고, 예상 게시일과 비교해 보세요.'
-                  : '연결한 게시판의 공지를 모아 다음 일정을 예측해요.'}
+                  ? '지금 접수 중인 공모전과 학교 공지를 확인하세요.'
+                  : '공모전 사이트와 학교 게시판의 수집 결과를 확인해요.'}
             </p>
           </div>
           <button
@@ -603,7 +896,7 @@ function CampusDashboard({
             }
           />
           {busy
-            ? '공개 게시판과 원문을 확인하고 있어요. 최대 40초 정도 걸릴 수 있습니다.'
+            ? '공모전 사이트와 학교 게시판을 확인하고 있어요. 최대 40초 정도 걸릴 수 있습니다.'
             : data
               ? '마지막 수집 ' +
                 new Date(data.updatedAt).toLocaleString('ko-KR', {
@@ -665,10 +958,12 @@ function CampusDashboard({
               <span className="stat-icon blue">
                 <CalendarDays size={19} aria-hidden="true" />
               </span>
-              {interestOnly ? '관심 분야 예상 공지' : '다가오는 예상 공지'}
+              {interestOnly ? '관심 분야 공모전·대회' : '접수 예정·예상 공모전'}
             </span>
             <strong>
-              {data ? relevantPredictions.length : '—'}
+              {data
+                ? relevantPredictions.filter((p) => kindOf(p) === CONTEST).length
+                : '—'}
               <small>건</small>
             </strong>
             <p>
@@ -680,17 +975,15 @@ function CampusDashboard({
               <span className="stat-icon neutral">
                 <FileText size={19} aria-hidden="true" />
               </span>
-              분석한 최근 공지
+              분석한 공지·공모전
             </span>
             <strong>
-              {data ? data.collected.toLocaleString() : '—'}
+              {data ? totalRecords.toLocaleString() : '—'}
               <small>건</small>
             </strong>
             <p>
-              {data
-                ? data.analysisYears.start + '–' + data.analysisYears.end
-                : '최근 3개년'}{' '}
-              · 수집된 기록 기준
+              학교 공지 {data ? data.collected.toLocaleString() : '—'} · 외부 공모전{' '}
+              {data ? data.contestStats.stored.toLocaleString() : '—'}
             </p>
           </div>
           <div className="stat-card">
@@ -698,13 +991,24 @@ function CampusDashboard({
               <span className="stat-icon green">
                 <ShieldCheck size={19} aria-hidden="true" />
               </span>
-              이미 올라온 공지
+              지금 접수 중인 공모전
             </span>
             <strong>
-              {data ? data.dedup.suppressedPosted : '—'}
-              <small>개 패턴</small>
+              {data ? data.contestStats.open : '—'}
+              <small>건</small>
             </strong>
-            <p>예측에서 제외한 반복 패턴</p>
+            <p>
+              <a
+                className="text-link"
+                href="#history"
+                onClick={(e) => {
+                  setHistoryKind(CONTEST);
+                  navigate('history', e);
+                }}
+              >
+                접수 중·예정 목록 보기 →
+              </a>
+            </p>
           </div>
           <a href="#sources" className="stat-link stat-card">
             <span className="stat-label">
@@ -714,10 +1018,10 @@ function CampusDashboard({
               연결된 게시판 <ChevronRight size={16} />
             </span>
             <strong>
-              {data ? connected : '—'}
-              <small>/ {data?.sources.length || '—'}</small>
+              {data ? connected + (data.sourceRuns.some((r) => r.ok) ? 1 : 0) : '—'}
+              <small>/ {data ? data.sources.length + 1 : '—'}</small>
             </strong>
-            <p>연결 상태와 수집 범위 확인</p>
+            <p>학교 게시판과 공모전 사이트 상태</p>
           </a>
         </div>
         <section
@@ -726,6 +1030,10 @@ function CampusDashboard({
           hidden={activeSection !== 'forecast'}
           aria-label="예상 일정"
         >
+          <AlertSettings
+            signedIn={!!me?.signedIn}
+            savedCount={saved.size}
+          />
           <InterestSettings
             school={school}
             ready={ready}
@@ -738,10 +1046,13 @@ function CampusDashboard({
             <div>
               <h2>
                 {interestOnly
-                  ? '내 관심 분야의 예상 공지'
-                  : '다가오는 예상 공지'}
+                  ? '내 관심 분야의 공모전·일정'
+                  : '접수 일정과 예상 일정'}
               </h2>
-              <p>가까운 날짜순이에요. 예상 게시일은 확정 일정이 아니에요.</p>
+              <p>
+                접수 중·접수 예정인 공식 일정이 먼저 나오고, 과거 기록으로 예상한
+                일정은 ‘예상’으로 표시해요.
+              </p>
             </div>
             <div className="segmented" aria-label="보기 방식">
               <button
@@ -772,7 +1083,7 @@ function CampusDashboard({
                   <span>
                     {data
                       ? relevantPredictions.filter(
-                          (p) => c === '전체' || p.kind === c,
+                          (p) => c === '전체' || kindOf(p) === c,
                         ).length
                       : '—'}
                   </span>
@@ -785,7 +1096,7 @@ function CampusDashboard({
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="공지 제목, 게시판 검색"
+                placeholder="대회명, 주최, 게시판 검색"
               />
               {query && (
                 <button onClick={() => setQuery('')} aria-label="검색어 지우기">
@@ -821,7 +1132,7 @@ function CampusDashboard({
                 </span>
                 <span>
                   <ShieldCheck size={15} />
-                  2개 이상 연도의 반복 기록만 예측
+                  예상은 2개 이상 연도의 기록이 있을 때만
                 </span>
               </div>
               {view === 'calendar' ? (
@@ -885,10 +1196,10 @@ function CampusDashboard({
                             <time dateTime={d}>{Number(d.slice(8))}</time>
                             {list.slice(0, 2).map((p) => (
                               <span
-                                className={'calendar-event ' + tone(p.kind)}
+                                className={'calendar-event ' + tone(kindOf(p))}
                                 key={p.id}
                               >
-                                {p.title}
+                                {p.type === 'contest' ? p.card.title : p.pred.title}
                               </span>
                             ))}
                             {list.length > 2 && (
@@ -909,16 +1220,7 @@ function CampusDashboard({
                       {long(selectedDay)} <span>{dayItems.length}건</span>
                     </h3>
                     {dayItems.length ? (
-                      dayItems.map((p) => (
-                        <ForecastCard
-                          key={p.id}
-                          item={p}
-                          today={today}
-                          keywords={
-                            interestOnly ? interestKeywords : NO_KEYWORDS
-                          }
-                        />
-                      ))
+                      dayItems.map(renderItem)
                     ) : (
                       <div className="day-empty">
                         <CalendarDays size={28} />
@@ -929,16 +1231,7 @@ function CampusDashboard({
                   </aside>
                 </div>
               ) : filtered.length ? (
-                <div className="forecast-list">
-                  {filtered.map((p) => (
-                    <ForecastCard
-                      key={p.id}
-                      item={p}
-                      today={today}
-                      keywords={interestOnly ? interestKeywords : NO_KEYWORDS}
-                    />
-                  ))}
-                </div>
+                <div className="forecast-list">{filtered.map(renderItem)}</div>
               ) : (
                 <div className="empty-state">
                   <CalendarDays size={32} />
@@ -983,7 +1276,7 @@ function CampusDashboard({
             <div>
               <h2>실제로 올라온 공지</h2>
               <p id="history-search-hint">
-                선택한 학교의 최근 공지 최대 100건에서 제목·게시판명으로
+                접수 중·예정인 외부 공모전과 학교 최근 공지 최대 100건을 제목·출처로
                 검색해요. 제목을 누르면 원문을 확인할 수 있어요.
               </p>
             </div>
@@ -1030,7 +1323,7 @@ function CampusDashboard({
               role="group"
               aria-label="실제 공지 카테고리"
             >
-              {categories.map((category) => (
+              {historyCategories.map((category) => (
                 <button
                   key={category}
                   type="button"
@@ -1076,18 +1369,65 @@ function CampusDashboard({
             {historyView.notices.length ? (
               historyView.notices.map((n, i) => (
                 <article key={(n.url || n.title) + i}>
-                  <time>{long(n.date)}</time>
+                  <time>{n.external ? '수집 ' : ''}{long(n.date)}</time>
                   <div>
-                    <span className={'badge ' + tone(n.kind)}>{n.kind}</span>
+                    <span className={'badge ' + tone(n.kind)}>{n.kind}</span>{' '}
+                    {n.applyStatus && (
+                      <span
+                        className={
+                          'badge ' +
+                          (n.applyStatus === '접수 중'
+                            ? 'green'
+                            : n.applyStatus === '접수 예정'
+                              ? 'blue'
+                              : 'neutral')
+                        }
+                      >
+                        {n.applyStatus}
+                      </span>
+                    )}{' '}
+                    {n.status === '마감' && <span className="badge neutral">마감</span>}{' '}
+                    {n.restriction && (
+                      <span className="badge restriction">{n.restriction}</span>
+                    )}
                     {n.url ? (
-                      <External href={n.url}>{n.title}</External>
+                      <External href={n.url}>{n.display || n.title}</External>
                     ) : (
-                      <h3>{n.title}</h3>
+                      <h3>{n.display || n.title}</h3>
+                    )}
+                    {n.external && (
+                      <p className="apply-line">
+                        <strong>
+                          접수 {n.applyStart ? long(n.applyStart) : '시작일 미확인'} ~{' '}
+                          {n.applyEnd ? long(n.applyEnd) : '마감일 미확인'}
+                        </strong>
+                        {n.applyUrl && (
+                          <External className="text-link" href={n.applyUrl}>
+                            신청·공식 페이지
+                          </External>
+                        )}
+                      </p>
                     )}
                     <p>
+                      {n.organizer ? n.organizer + ' · ' : ''}
                       {n.source}
                       {!n.url && ' · 원문 주소 미확인'}
+                      {n.overridden && ' · 관리자 분류'}
                     </p>
+                    {me?.admin && !n.external && (
+                      <label className="override">
+                        <span>분류 수정</span>
+                        <select
+                          value={n.kind}
+                          disabled={overrideBusy === (n.url || n.title)}
+                          onChange={(e) => void overrideKind(n, e.target.value)}
+                        >
+                          {KINDS.map((k) => (
+                            <option key={k}>{k}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
                 </article>
               ))
@@ -1176,6 +1516,40 @@ function CampusDashboard({
                 있어요.
               </p>
             )}
+            <h3 className="backtest-title">공모전 접수 일정 역검증</h3>
+            <p className="muted">
+              3개 연도 이상 기록이 있는 대회에서 앞선 연도만으로 가장 최근 연도를
+              예상하고 실제 날짜와 비교했어요.
+            </p>
+            {data?.backtest.contests.length ? (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>날짜 종류</th>
+                      <th>검증 건수</th>
+                      <th>예상 기간 안</th>
+                      <th>오차 중앙값</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.backtest.contests.map((b) => (
+                      <tr key={b.field}>
+                        <td>{b.field}</td>
+                        <td>{b.count}건</td>
+                        <td>{b.withinWindow}건</td>
+                        <td>{b.medianAbsErrorDays ?? '—'}일</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="panel-placeholder">
+                아직 3개 연도 이상 기록이 쌓인 대회가 없어 검증할 수 없어요.
+                공모전 기록은 수집할 때마다 저장돼 쌓여요.
+              </p>
+            )}
           </details>
         </section>
         <section
@@ -1184,22 +1558,187 @@ function CampusDashboard({
           hidden={activeSection !== 'sources'}
           aria-label="게시판 관리"
         >
+          {!me?.signedIn ? (
+            <div className="empty-state">
+              <ShieldCheck size={30} />
+              <h3>게시판 관리는 로그인 후 볼 수 있어요</h3>
+              <p>예상 일정과 실제 공지는 로그인 없이 볼 수 있어요.</p>
+              <a
+                className="button primary"
+                href="/signin-with-chatgpt?return_to=/%23sources"
+              >
+                로그인
+              </a>
+            </div>
+          ) : (
+          <>
           <div className="section-heading">
             <div>
-              <h2>게시판 연결</h2>
+              <h2>공모전 출처</h2>
+              <p>전국 단위 공모전 사이트와 직접 등록한 공식 공고예요.</p>
+            </div>
+            {me.admin && (
+              <button
+                className="button"
+                onClick={() => {
+                  setFormError('');
+                  setContestDialog(true);
+                }}
+              >
+                <Plus size={17} />
+                공식 공고 등록
+              </button>
+            )}
+          </div>
+          {data?.contestsError && (
+            <p className="notice warning-notice">{data.contestsError}</p>
+          )}
+          <div className="source-grid">
+            {[
+              { source: 'wevity', name: '위비티', url: 'https://www.wevity.com/?c=find&s=1&gub=1' },
+              { source: 'manual', name: '관리자 등록 공식 공고', url: '' },
+            ].map((x) => {
+              const run = data?.sourceRuns.find((r) => r.source === x.source);
+              const counts = (data?.externalCounts || []).filter(
+                (c) => c.source === x.source,
+              );
+              const total = counts.reduce((a, c) => a + c.n, 0);
+              return (
+                <article className="source-card" key={x.source}>
+                  <div className="source-top">
+                    <Link2 size={18} />
+                    <h3>{x.name}</h3>
+                    <span
+                      className={
+                        'connection ' +
+                        (x.source === 'manual' || run?.ok ? 'green' : 'coral')
+                      }
+                    >
+                      {x.source === 'manual'
+                        ? '직접 등록'
+                        : run
+                          ? run.ok
+                            ? '수집 성공'
+                            : '수집 실패'
+                          : '수집 전'}
+                    </span>
+                  </div>
+                  <p>
+                    저장 {total}건 · 접수 중·예정{' '}
+                    {counts.reduce((a, c) => a + (c.open || 0), 0)}건
+                  </p>
+                  {run && (
+                    <p className="small-note">
+                      최근 수집{' '}
+                      {new Date(run.started_at).toLocaleString('ko-KR', {
+                        timeZone: 'Asia/Seoul',
+                        month: 'numeric',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}{' '}
+                      · 목록 {run.listed}건 · 저장 {run.saved}건 · 상세 {run.details}건
+                      {run.error ? ' · ' + run.error : ''}
+                    </p>
+                  )}
+                  {counts.length > 0 && (
+                    <p className="small-note">
+                      분류: {counts.map((c) => `${c.kind} ${c.n}`).join(' · ')}
+                    </p>
+                  )}
+                  <div className="source-bottom">
+                    {x.url ? (
+                      <External href={x.url}>사이트 열기</External>
+                    ) : (
+                      <span>원문 URL·접수 기간을 직접 입력</span>
+                    )}
+                    <span>기본 연결</span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <div className="share-panel">
+            <h3>출처별 비중 · 분류 결과</h3>
+            <ul className="share-list">
+              {Object.entries(data?.bySource || {})
+                .sort((a, b) => b[1] - a[1])
+                .map(([name, n]) => (
+                  <li key={name}>
+                    <span>{name}</span>
+                    <span className="share-bar">
+                      <i style={{ width: `${(100 * n) / Math.max(1, totalRecords)}%` }} />
+                    </span>
+                    <b>
+                      {n.toLocaleString()}건 ·{' '}
+                      {((100 * n) / Math.max(1, totalRecords)).toFixed(1)}%
+                    </b>
+                  </li>
+                ))}
+            </ul>
+            <p className="small-note">
+              학교 공지 분류:{' '}
+              {Object.entries(data?.kindCounts || {})
+                .sort((a, b) => b[1] - a[1])
+                .map(([k, n]) => `${k} ${n}`)
+                .join(' · ') || '—'}
+            </p>
+          </div>
+          {me.admin && reviewQueue.length > 0 && (
+            <div className="share-panel">
+              <h3>검토 필요 {reviewQueue.length}건</h3>
+              <p className="small-note">
+                본문이 없거나 대회 성격이 애매한 공지예요. 분류를 고르면 다시
+                수집해도 유지돼요.
+              </p>
+              <ul className="review-list">
+                {reviewQueue.map((n) => (
+                  <li key={n.url || n.title}>
+                    {n.url ? (
+                      <External href={n.url}>{n.display || n.title}</External>
+                    ) : (
+                      <span>{n.display || n.title}</span>
+                    )}
+                    <select
+                      aria-label="분류 선택"
+                      value={n.kind}
+                      disabled={overrideBusy === (n.url || n.title)}
+                      onChange={(e) => void overrideKind(n, e.target.value)}
+                    >
+                      {KINDS.map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!me.admin && (
+            <p className="small-note">
+              {me.adminConfigured
+                ? '관리자만 게시판·공고·분류를 바꿀 수 있어요.'
+                : '관리자 계정이 아직 설정되지 않아 읽기 전용이에요. 사이트 설정의 ADMIN_EMAILS에 관리자 이메일을 넣어 주세요.'}
+            </p>
+          )}
+          <div className="section-heading">
+            <div>
+              <h2>학교 게시판 연결</h2>
               <p>응답 여부와 실제 수집 범위를 구분해서 보여드려요.</p>
             </div>
-            <button
-              className="button"
-              disabled={busy}
-              onClick={() => {
-                setFormError('');
-                setDialog(true);
-              }}
-            >
-              <Plus size={17} />
-              게시판 추가
-            </button>
+            {me.admin && (
+              <button
+                className="button"
+                disabled={busy}
+                onClick={() => {
+                  setFormError('');
+                  setDialog(true);
+                }}
+              >
+                <Plus size={17} />
+                게시판 추가
+              </button>
+            )}
           </div>
           {data?.settingsError && (
             <p className="notice warning-notice">
@@ -1237,7 +1776,7 @@ function CampusDashboard({
                 </p>
                 <div className="source-bottom">
                   <External href={s.url}>게시판 열기</External>
-                  {s.custom ? (
+                  {s.custom && me.admin ? (
                     <button
                       disabled={busy}
                       className="danger-link"
@@ -1275,6 +1814,8 @@ function CampusDashboard({
             확인했습니다. 미수집·삭제·로그인 공지는 비교에 포함되지 않을 수
             있어요.
           </p>
+          </>
+          )}
         </section>
         <details id="method" className="method">
           <summary>
@@ -1294,26 +1835,28 @@ function CampusDashboard({
             <div className="method-items">
               <article>
                 <b>01</b>
-                <h3>최근 3개년만 분석</h3>
+                <h3>참가 모집만 공모전으로</h3>
                 <p>
-                  한국 시간 기준 올해와 직전 2개 연도 기록을 사용합니다. 오래된
-                  공지와 미래 게시일은 제외해요.
+                  제목과 본문의 참가 신청·접수 정보를 함께 봐요. 교내 선발,
+                  학술행사, 연구 참여, 결과·상금 안내는 따로 분류해요.
                 </p>
               </article>
               <article>
                 <b>02</b>
-                <h3>이미 올라온 공지는 제외</h3>
+                <h3>같은 대회를 연도별로 연결</h3>
                 <p>
-                  제목과 확인 가능한 본문을 비교합니다. 학기·차수가 다른 공고는
-                  구분하며, 수집된 기록 안에서 중복을 판단해요.
+                  주최 기관과 대회명으로 연도별 공고를 잇고, 여러 곳에 올라온
+                  같은 공고는 한 카드로 묶어요. 일정이 다르면 주최 기관의 최신
+                  공식 공고를 우선해요.
                 </p>
               </article>
               <article>
                 <b>03</b>
-                <h3>근거가 있을 때만 예측</h3>
+                <h3>근거만큼만 예측</h3>
                 <p>
-                  2개 이상 연도의 게시일로 향후 3개월을 예상합니다. 패턴
-                  안정도는 날짜의 변동 정도이지, 게시 확률이 아닙니다.
+                  기록이 2회뿐이면 ‘과거에는 3월 중순에 접수 시작’처럼 관측된
+                  기간만 보여줘요. 3회 이상이면 최근 연도에 무게를 둬 기간을
+                  계산하고, 변동이 60일을 넘으면 예측하지 않아요.
                 </p>
               </article>
             </div>
@@ -1385,6 +1928,72 @@ function CampusDashboard({
                 <Plus size={17} />
               )}
               {saving ? '목록 확인 중' : '연결 확인 후 저장'}
+            </button>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={contestDialog}
+        onOpenChange={(open) => {
+          if (!saving) setContestDialog(open);
+        }}
+      >
+        <DialogContent className="source-dialog" showCloseButton={false}>
+          <div className="dialog-heading">
+            <DialogTitle>공식 공고 등록</DialogTitle>
+            <DialogClose className="icon-button" disabled={saving} aria-label="닫기">
+              <X size={20} />
+            </DialogClose>
+          </div>
+          <DialogDescription>
+            자동 수집이 어려운 주최 기관 공고를 원문 주소와 접수 기간으로 등록해요.
+            모르는 날짜는 비워 두면 ‘미확인’으로 표시돼요.
+          </DialogDescription>
+          <form onSubmit={saveContest} className="contest-form">
+            {(
+              [
+                ['title', '대회명', 'text', true, '예: 제13회 산업통상자원부 공공데이터 활용 아이디어 공모전'],
+                ['organizer', '주최 기관', 'text', false, '예: 산업통상자원부'],
+                ['url', '공고 원문 주소', 'url', true, 'https://...'],
+                ['applyUrl', '신청 주소 (따로 있으면)', 'url', false, 'https://...'],
+                ['eligibility', '참가 자격', 'text', false, '예: 대학생, 일반인'],
+                ['postedAt', '게시일', 'date', false, ''],
+                ['applyStart', '접수 시작일', 'date', false, ''],
+                ['applyEnd', '접수 마감일', 'date', false, ''],
+              ] as const
+            ).map(([key, label, type, required, placeholder]) => (
+              <label key={key}>
+                {label}
+                <input
+                  type={type}
+                  required={required}
+                  value={contestForm[key]}
+                  placeholder={placeholder}
+                  maxLength={type === 'url' ? 1000 : 200}
+                  onChange={(e) =>
+                    setContestForm((f) => ({ ...f, [key]: e.target.value }))
+                  }
+                />
+              </label>
+            ))}
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={contestForm.official}
+                onChange={(e) =>
+                  setContestForm((f) => ({ ...f, official: e.target.checked }))
+                }
+              />
+              주최 기관의 공식 공고예요 (일정이 다르면 이 공고를 우선)
+            </label>
+            {formError && (
+              <p className="form-error" role="alert">
+                {formError}
+              </p>
+            )}
+            <button disabled={saving} className="button primary full-width">
+              {saving ? <LoaderCircle size={17} className="spin" /> : <Plus size={17} />}
+              {saving ? '저장 중' : '공고 등록'}
             </button>
           </form>
         </DialogContent>

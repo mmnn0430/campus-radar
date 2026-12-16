@@ -240,8 +240,17 @@ export function analyzeContests(
     const past = evidence.filter(
       (e) => !current.some((m) => cycleYear(m.lead) === e.year && (m.applyEnd || '') >= today),
     );
+    // A series that runs more than one edition a year (e.g. 제5회 in
+    // November, 제6회 in May) cannot be forecast one cycle per year.
+    const editions = new Map<number, Set<string>>();
+    for (const c of g.items) {
+      const y = cycleYear(c);
+      if (y && c.edition?.startsWith('제'))
+        editions.set(y, (editions.get(y) || new Set()).add(c.edition));
+    }
+    const severalPerYear = [...editions.values()].some((e) => e.size > 1);
     // Backtest: predict the latest past cycle from the ones before it.
-    if (past.length >= 3) {
+    if (past.length >= 3 && !severalPerYear) {
       const last = past[past.length - 1],
         prior = past.slice(0, -1);
       const f = forecastFrom(prior, last.year);
@@ -307,6 +316,10 @@ export function analyzeContests(
       });
     }
     if (current.length) continue;
+    if (severalPerYear) {
+      excludedIrregular++;
+      continue;
+    }
     if (past.length < 2) {
       insufficient++;
       continue;

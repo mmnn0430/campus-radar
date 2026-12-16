@@ -39,3 +39,25 @@
 - `tsc --noEmit`, production build 및 HTTP/API 응답을 검증합니다.
 - 수집 범위 밖, 로그인, 이미지/첨부파일만 있는 본문, 제목이 크게 바뀐 공지는 중복을 판단하지 못할 수 있습니다. 날짜의 안정도는 보정된 확률이 아닙니다.
 - 자동 로그인, 첨부파일 OCR, 정기 수집 예약, 영구 원문 아카이브, 과거 시점 예측 스냅샷은 구현하지 않았습니다.
+
+## 공모전·대회 알리미 (2026-12 개선)
+
+### 배포 전 설정 (사이트 소유자)
+
+1. 마이그레이션: `drizzle/0001_contests_alerts.sql`이 빌드 결과에 포함되어 배포 때 적용됩니다. 테이블: contests, classification_overrides, saved_contests, alert_settings, alert_log, collection_runs, app_state.
+2. 환경 변수(Settings → Environment variables)
+   - `ADMIN_EMAILS` (쉼표 구분) 또는 `ADMIN_USER_IDS`: 게시판 관리·공고 등록·분류 수정 권한. 비어 있으면 관리자가 없습니다.
+   - `RESEND_API_KEY`, `ALERT_FROM_EMAIL`: 이메일 알림 발송. 없으면 설정 화면에 "발송 미설정"이 표시되고 메일은 보내지 않습니다.
+   - `CRON_SECRET`: 정기 수집·알림 호출 인증.
+3. 정기 실행: Automations → Create schedule에서 1시간마다 `POST /api/cron`을 `Authorization: Bearer <CRON_SECRET>` 헤더로 호출합니다. 회당 위비티 요청 최대 45건(1초 간격), 마감 목록은 15쪽씩 과거로 채웁니다.
+4. 공개 범위: 사이트 접근 설정을 "Anyone on the internet"으로 바꿔야 예상 일정·실제 공지를 로그인 없이 볼 수 있습니다. 앱 안에서는 게시판 관리, 공고 등록, 분류 수정, 알림 설정만 로그인을 요구합니다. 변경 후 시크릿 창에서 확인하세요.
+
+### 출처
+
+- 위비티: robots.txt 허용, 목록·상세 공개 페이지만 요청. 링커리어는 약관상 자동 수집 금지, 씽굿은 암호화 요청이라 보류(`/mnt/project-files/improvement/source-review.md`).
+- 관리자 등록: 원문 URL과 접수 기간으로 공식 공고를 등록합니다(`manual:` id, 공식으로 취급).
+- 같은 대회는 시리즈(정규화 제목+주최)로 묶고, 같은 해에는 주최 측 공식 공지를 우선합니다. 회차·대상·마감일이 다르면 따로 둡니다.
+
+### 테스트
+
+`node --test scripts/*.test.mjs` (분류, 표시 제목, 위비티 파싱, 접수 기간 예측, 백테스트, .ics, 알림 중복·재예약·수신 거부, 수집기). 테스트용 데이터(`is_test=1`)는 운영 집계에서 제외됩니다.

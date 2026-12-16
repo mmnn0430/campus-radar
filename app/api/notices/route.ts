@@ -1,11 +1,7 @@
-import { analyze, todayKST } from '@/lib/campus';
-import {
-  collect,
-  defaultsForSchool,
-  supportedBoard,
-  type Source,
-} from '@/lib/boards';
+import { todayKST } from '@/lib/campus';
+import { defaultsForSchool, supportedBoard, type Source } from '@/lib/boards';
 import { database } from '@/lib/db';
+import { buildPayload } from '@/lib/payload';
 import { getSchool, sourcesForSchool, type SchoolId } from '@/lib/schools';
 type Payload = Awaited<ReturnType<typeof buildPayload>>;
 const cache = new Map<
@@ -13,16 +9,6 @@ const cache = new Map<
   { key: string; value: Payload; expires: number }
 >();
 const pending = new Map<string, Promise<Payload>>();
-async function buildPayload(sources: Source[]) {
-  const result = await collect(sources);
-  return {
-    ...analyze(result.notices),
-    sources: result.sources,
-    bodiesChecked: result.bodiesChecked,
-    sampled: true,
-    updatedAt: new Date().toISOString(),
-  };
-}
 export async function GET(request: Request) {
   const school = getSchool(new URL(request.url).searchParams.get('school'));
   if (!school)
@@ -55,7 +41,15 @@ export async function GET(request: Request) {
   else {
     let task = pending.get(key);
     if (!task) {
-      task = buildPayload(sources);
+      let db = null;
+      try {
+        db = database();
+      } catch {
+        /* No database binding: boards only. */
+      }
+      // "새로 확인" also refreshes external contest listings (still at most
+      // once per hour, see shouldCollect in the cron route).
+      task = buildPayload(db, sources, { force: false });
       pending.set(key, task);
     }
     try {
@@ -99,6 +93,7 @@ export async function GET(request: Request) {
         ? null
         : '공개 게시판에서 공지 목록을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.',
     },
-    { status: ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } },
+    // External contest listings still answer when the school boards fail.
+    { status: ok || result.contestCards.length ? 200 : 502, headers: { 'Cache-Control': 'no-store' } },
   );
 }

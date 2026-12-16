@@ -2,7 +2,6 @@ import {
   addMonths,
   articleBody,
   mechanicalArticleTitle,
-  classify,
   analyze,
   DAY,
   iso,
@@ -14,6 +13,7 @@ import {
   type Notice,
 } from './campus';
 import { mechanicalPublicUrl, schoolForUrl, type SchoolId } from './schools';
+import { classifyNotice, displayTitle } from './classify';
 export type Source = {
   id?: number;
   name: string;
@@ -262,6 +262,12 @@ export async function collect(sources: Source[]) {
   );
   const selected = [
     ...new Set([
+      // Contest candidates need their body: recruitment wording and the
+      // application period decide whether they are real contests.
+      ...[...unique]
+        .filter((n) => n.kind === '공모전·대회' || n.kind === '검토 필요')
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 24),
       // Prioritize official article bodies supporting upcoming forecasts in every
       // school, so interest matching can use more than the listing's title.
       ...(() => {
@@ -277,7 +283,7 @@ export async function collect(sources: Source[]) {
     ]),
   ]
     .filter((n) => n.url)
-    .slice(0, 28);
+    .slice(0, 48);
   let bodiesChecked = 0;
   await mapLimit(selected, 6, async (n) => {
     try {
@@ -286,7 +292,12 @@ export async function collect(sources: Source[]) {
       const title = mechanicalArticleTitle(html, n.url!);
       if (title && title.length >= 6) {
         n.title = title;
-        n.kind = classify(title) || n.kind;
+        n.display = displayTitle(title);
+      }
+      const c = classifyNotice(n.title, n.content);
+      if (c) {
+        n.kind = c.kind;
+        n.reason = c.reason;
       }
       if (n.content) bodiesChecked++;
     } catch {

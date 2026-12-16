@@ -15,7 +15,7 @@ registerHooks({
         new URL('../lib/' + specifier.slice(6) + '.ts', import.meta.url).href,
         context,
       );
-    if (/^\.\/(campus|schools|interests)$/.test(specifier))
+    if (/^\.\/(campus|schools|interests|classify|forecast|contests)$/.test(specifier))
       return next(specifier + '.ts', context);
     return next(specifier, context);
   },
@@ -26,14 +26,14 @@ const { validateKeywords, interestMatches, interestPredictions } =
 const route = await import('../app/api/interests/route.ts');
 const notice = (
   date,
-  title = '반도체 설계 경진대회 참가자 모집',
+  title = '반도체 설계 장학생 모집',
   content = '',
 ) => ({
   date,
   title,
   content,
   source: '전자공학부',
-  kind: '공모전',
+  kind: '장학금',
   url: 'https://see.knu.ac.kr/content/board/notice.html?fidx=' + date,
 });
 const pattern = [notice('2024-10-05'), notice('2025-10-09')];
@@ -61,14 +61,14 @@ test('title keywords filter the actual evidence-based forecast and keep its orig
   const result = analyze(
     [
       ...pattern,
-      notice('2024-11-01', '로봇 경진대회 참가자 모집'),
-      notice('2025-11-05', '로봇 경진대회 참가자 모집'),
+      notice('2024-11-01', '로봇 제작 지원 장학생 모집'),
+      notice('2025-11-05', '로봇 제작 지원 장학생 모집'),
     ],
     '2026-09-05',
   );
   const matching = interestPredictions(result.predictions, ['반도체']);
   assert.equal(matching.length, 1);
-  assert.equal(matching[0].predicted, '2026-10-07');
+  assert.equal(matching[0].predicted, '2026-10-05');
   const evidence = interestMatches(matching[0], ['반도체'])[0];
   assert.equal(evidence.field, 'title');
   assert.equal(evidence.url, pattern[1].url);
@@ -83,12 +83,12 @@ test('confirmed article bodies can match a keyword absent from the title', () =>
   const history = [
     notice(
       '2024-10-05',
-      '미래 공학 경진대회 참가자 모집',
+      '미래 공학 장학생 모집',
       '반도체 소자 설계 및 제작 활동',
     ),
     notice(
       '2025-10-05',
-      '미래 공학 경진대회 참가자 모집',
+      '미래 공학 장학생 모집',
       '반도체 소자 설계 및 제작 활동',
     ),
   ];
@@ -103,7 +103,7 @@ test('board names and missing bodies never manufacture topic evidence', () => {
   const history = pattern.map((n) => ({
     ...n,
     source: '반도체학과',
-    title: '학생 영상 경진대회 참가자 모집',
+    title: '학생 영상 장학생 모집',
   }));
   assert.equal(
     interestPredictions(analyze(history, '2026-09-05').predictions, ['반도체'])
@@ -112,7 +112,7 @@ test('board names and missing bodies never manufacture topic evidence', () => {
   );
 });
 test('a current post without the keyword still suppresses the matched annual event', () => {
-  const title = '미래 공학 경진대회 참가자 모집';
+  const title = '미래 공학 장학생 모집';
   const history = [
     notice('2024-10-05', title, '반도체 활동'),
     notice('2025-10-05', title, '반도체 활동'),
@@ -141,14 +141,14 @@ test('insufficient, too-old and out-of-horizon evidence never produces keyword f
 test('short Latin terms have word boundaries; punctuation and Korean remain literal', () => {
   const prediction = {
     ...analyze(pattern, '2026-09-05').predictions[0],
-    history: [notice('2025-10-05', 'Training 및 C++ (AI) 경진대회 모집')],
+    history: [notice('2025-10-05', 'Training 및 C++ (AI) 장학생 모집')],
   };
   assert.equal(
     interestMatches(prediction, ['train', '.*', '<script>']).length,
     0,
   );
   assert.equal(interestMatches(prediction, ['ai', 'C++']).length, 2);
-  prediction.history[0].title = 'Training 경진대회 모집';
+  prediction.history[0].title = 'Training 장학생 모집';
   assert.equal(interestMatches(prediction, ['AI']).length, 0);
 });
 test('body indexing and quoted excerpts remain bounded', () => {

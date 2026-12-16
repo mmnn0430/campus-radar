@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 registerHooks({
   resolve(specifier, context, next) {
     return next(
-      /^\.\/(?:campus|schools)$/.test(specifier)
+      /^\.\/(?:campus|schools|classify|forecast|contests)$/.test(specifier)
         ? specifier + '.ts'
         : specifier,
       context,
@@ -138,8 +138,18 @@ test('recent three calendar years and two prior years are required', () => {
   assert.equal(
     analyze([notice('2024-10-01'), notice('2025-10-03')], '2026-09-05')
       .predictions[0].predicted,
-    '2026-10-02',
+    '2026-10-01',
   );
+  // Two records give the observed period, not one date with a default ±3 days.
+  const p = analyze(
+    [notice('2024-10-01'), notice('2025-10-03')],
+    '2026-09-05',
+  ).predictions[0];
+  assert.equal(p.window.center, null);
+  assert.equal(p.window.to, '2026-10-03');
+  assert.equal(p.window.text, '과거에는 10월 초에 게시 · 기록 2회');
+  assert.equal(p.stability, '기록 2회');
+  assert.equal(p.spread, 1);
 });
 test('already posted event is suppressed, another semester is not', () => {
   const result = analyze(
@@ -162,7 +172,8 @@ test('missing previous-year source is never invented', () => {
     [notice('2024-01-02'), notice('2025-01-04')],
     '2026-12-20',
   );
-  assert.equal(result.predictions[0].predicted, '2027-01-03');
+  assert.equal(result.predictions[0].predicted, '2027-01-02');
+  assert.match(result.predictions[0].notes[0], /2026년 기록이 없어요/);
   assert.deepEqual(
     result.predictions[0].history.map((n) => n.date),
     ['2025-01-04', '2024-01-02'],
@@ -185,7 +196,7 @@ test('forecast dates are in chronological order and within horizon', () => {
     '2026-09-05',
   );
   assert.equal(result.predictions.length, 1);
-  assert.equal(result.predictions[0].predicted, '2026-10-02');
+  assert.equal(result.predictions[0].predicted, '2026-10-01');
 });
 test('same article is shown only once', () => {
   const n = notice('2026-09-01');

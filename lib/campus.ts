@@ -3,14 +3,29 @@ import {
   mechanicalPublicUrl,
   schoolForUrl,
 } from './schools';
-export type Kind = '공모전' | '장학금' | '교내 프로그램';
+import {
+  classify,
+  classifyNotice,
+  displayTitle,
+  oneOff,
+  titleStatus,
+  type Kind,
+} from './classify';
+import { dateWindow, variability, type DateWindow } from './forecast';
+export { classify, type Kind };
 export type Notice = {
+  // Original title as posted. Display uses `display`.
   title: string;
+  display?: string;
   content: string;
   date: string;
   source: string;
   url: string | null;
   kind: Kind;
+  reason?: string;
+  status?: '마감' | null;
+  // Set when an administrator corrected the classification.
+  overridden?: boolean;
 };
 export type Prediction = {
   id: string;
@@ -21,7 +36,13 @@ export type Prediction = {
   spread: number;
   history: Notice[];
   stability: string;
+  window?: DateWindow;
+  notes?: string[];
 };
+// Kinds whose posting dates are forecast from school boards. Contests use the
+// contest forecaster (with application periods); the rest recruit nobody or
+// are one-off.
+export const BOARD_FORECAST_KINDS: Kind[] = ['장학금', '교내 프로그램', '교내 선발'];
 export const DAY = 86400000;
 export const iso = (date: Date) => date.toISOString().slice(0, 10);
 export const todayKST = (now = new Date()) => iso(new Date(+now + 9 * 3600000));
@@ -174,18 +195,6 @@ export function detailLink(tag: string, pageUrl: string): string | null {
     return null;
   }
 }
-export const classify = (title: string): Kind | null =>
-  /장학금|장학생|장학회|장학사정관|장학지원|학자금|근로학생|(?:^|\s)장학(?:\s|$)/.test(
-    title,
-  )
-    ? '장학금'
-    : /공모|경진|해커톤|아이디어|콘테스트|대회/.test(title)
-      ? '공모전'
-      : /프로그램|모집|특강|교육|캠프|멘토|튜터|스터디|동아리|서포터|봉사|인턴|연수|설명회|박람회|체험|현장학습/.test(
-            title,
-          )
-        ? '교내 프로그램'
-        : null;
 export function parseNotices(html: string, source: string, pageUrl: string) {
   html = html.replace(/<!--[^]*?-->/g, '');
   const mechanical = mechanicalPublicUrl(new URL(pageUrl));
@@ -257,12 +266,15 @@ export function parseNotices(html: string, source: string, pageUrl: string) {
         }
       }
     }
-    const kind = best && classify(best.title);
-    if (best && kind && !/onclick=|btin\.|doRead\(/i.test(best.title))
+    const c = best && classifyNotice(best.title);
+    if (best && c && !/onclick=|btin\.|doRead\(/i.test(best.title))
       notices.push({
         ...best,
         title: best.title.slice(0, 300),
-        kind,
+        display: displayTitle(best.title.slice(0, 300)),
+        kind: c.kind,
+        reason: c.reason,
+        status: titleStatus(best.title),
         date,
         content: '',
         source,
@@ -370,28 +382,20 @@ function annualHistory(group: Notice[]) {
     if (!byYear.has(n.date.slice(0, 4))) byYear.set(n.date.slice(0, 4), n);
   return [...byYear.values()];
 }
+// Posting-date window for a target year. Two records give the observed
+// period; three or more give a recency-weighted estimate. No default ±3 days.
 function estimate(history: Notice[], year: number) {
-  const days = history.map((n) => +new Date(`2000${n.date.slice(4)}`) / DAY);
-  // Unwrap the year boundary so December/January are close, not six months apart.
-  const anchor = days[0],
-    adjusted = days.map((d) =>
-      d - anchor > 183 ? d - 366 : anchor - d > 183 ? d + 366 : d,
-    );
-  const avg = adjusted.reduce((s, n) => s + n, 0) / adjusted.length;
-  const spread = Math.ceil(
-    Math.sqrt(
-      adjusted.reduce((s, n) => s + (n - avg) ** 2, 0) / adjusted.length,
-    ),
-  );
-  const date = new Date(Math.round(avg) * DAY);
-  const month = date.getUTCMonth(),
-    day = Math.min(
-      date.getUTCDate(),
-      new Date(Date.UTC(year, month + 1, 0)).getUTCDate(),
-    );
+  const w = dateWindow(
+    history.map((n) => n.date),
+    year,
+    '게시',
+  )!;
   return {
-    predicted: iso(new Date(Date.UTC(year, month, day))),
-    spread: Math.max(3, spread),
+    predicted: w.center || w.from,
+    spread: Math.round(
+      (+new Date(w.to) - +new Date(w.from)) / DAY / 2,
+    ),
+    window: w,
   };
 }
 export function analyze(input: Notice[], today = todayKST()) {
@@ -434,6 +438,8 @@ export function analyze(input: Notice[], today = todayKST()) {
     const history = annualHistory(group),
       newest = history.at(-1)!;
     if (
+      !BOARD_FORECAST_KINDS.includes(newest.kind) ||
+      oneOff(newest.title) ||
       /상시|수시\s*모집|(?:선발|심사|선정|합격|평가)\s*결과|합격자|선정자/.test(
         newest.title,
       )
@@ -443,7 +449,7 @@ export function analyze(input: Notice[], today = todayKST()) {
       current = history.find((n) => n.date.startsWith(String(year)));
     if (prior.length >= 2 && current) {
       const e = estimate(prior, year);
-      if (e.spread <= 45)
+      if (e.window.rangeDays <= 60)
         comparisons.push({
           title: current.title,
           expected: e.predicted,
@@ -467,19 +473,31 @@ export function analyze(input: Notice[], today = todayKST()) {
       )
         continue;
       const e = estimate(evidence, targetYear);
-      if (e.spread > 45 || e.predicted < today || e.predicted > end) continue;
+      // Irregular timing is not a pattern: leave it out instead of guessing.
+      if (e.window.rangeDays > 60 || e.window.to < today || e.window.from > end)
+        continue;
+      const notes: string[] = [];
+      if (!history.some((n) => Number(n.date.slice(0, 4)) === targetYear - 1))
+        notes.push(
+          `${targetYear - 1}년 기록이 없어요. 중단되었거나 수집되지 않았을 수 있어요.`,
+        );
+      if (e.window.rangeDays > 30)
+        notes.push(`연도별 게시일 차이가 최대 ${e.window.rangeDays}일로 커요.`);
       predictions.push({
         id: `${newest.source}:${normalized(newest.title)}:${targetYear}`,
-        title: forecastTitle(newest.title),
+        title: displayTitle(newest.title),
         kind: newest.kind,
         source: newest.source,
         ...e,
+        notes,
         // Only confirmed article bodies, bounded for a lightweight keyword index.
         history: [...evidence]
           .reverse()
           .map((n) => ({ ...n, content: n.content.slice(0, 12000) })),
         stability:
-          e.spread <= 7 ? '안정적' : e.spread <= 21 ? '변동 있음' : '변동 큼',
+          e.window.records === 2
+            ? '기록 2회'
+            : variability(e.window.rangeDays),
       });
       emitted = true;
     }

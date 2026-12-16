@@ -12,6 +12,11 @@ import {
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === '@/lib/env')
+      return {
+        url: 'data:text/javascript,export const siteEnv = () => ({ ADMIN_USER_IDS: "admin" });',
+        shortCircuit: true,
+      };
     if (specifier === '@/lib/db')
       return {
         url: 'data:text/javascript,export const database = () => globalThis.__schoolTestDb;',
@@ -22,7 +27,7 @@ registerHooks({
         new URL('../lib/' + specifier.slice(6) + '.ts', import.meta.url).href,
         context,
       );
-    if (/^\.\/(campus|schools)$/.test(specifier))
+    if (/^\.\/[\w-]+$/.test(specifier) && context.parentURL?.includes('/lib/'))
       return next(specifier + '.ts', context);
     return next(specifier, context);
   },
@@ -160,8 +165,12 @@ test('source endpoints scope reads, writes and deletes to the selected school', 
       };
     },
   };
-  const request = (path, options) =>
-    new Request('https://campus.example' + path, options);
+  // Board changes require an administrator (ADMIN_USER_IDS=admin above).
+  const request = (path, options = {}) =>
+    new Request('https://campus.example' + path, {
+      ...options,
+      headers: { 'oai-authenticated-user-id': 'admin', ...(options.headers || {}) },
+    });
   try {
     const knu = await (await sourcesRoute.GET(request('/api/sources'))).json();
     const pnu = await (

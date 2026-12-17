@@ -3,4 +3,4 @@ import { collectAll } from '../lib/collect.ts';
 import { ensureDefaults } from '../lib/setup.ts';
 
 ensureDefaults();
-for (const r of await collectAll()) console.log(`${r.source}: ${r.status}`);
+for (const r of await collectAll({ scheduled: true })) console.log(`${r.source}: ${r.status}`);

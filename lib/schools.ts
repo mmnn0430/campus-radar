@@ -46,5 +46,5 @@ export const EXTERNAL_LINKS = [
   { name: '링커리어', url: 'https://linkareer.com/list/contest', note: '공모전·대외활동 (자동 수집 안 함, 직접 확인 후 등록)' },
   { name: '위비티', url: 'https://www.wevity.com/', note: '공모전 (자동 수집)' },
   { name: '한국장학재단', url: 'https://www.kosaf.go.kr/', note: '국가·교외 장학금' },
-  { name: '씽굿', url: 'https://www.thinkcontest.com/', note: '공모전 (직접 확인 후 등록)' },
+  { name: '씽굿', url: 'https://www.thinkcontest.com/', note: '공모전 (자동 수집 안 함, 직접 확인 후 등록)' },
 ];

@@ -1,32 +1,54 @@
 import type { Metadata, Viewport } from 'next';
 import Link from 'next/link';
+import { Nav } from './nav.tsx';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: '캠퍼스레이더 · 공모전·대외활동·장학금 예상 알리미',
-  description: '과거 공고를 바탕으로 다음 공모전·장학금·교환학생 모집 시기를 미리 알려 드려요.',
+  title: '캠퍼스레이더 · 공모전·장학금 예상 일정',
+  description: '지난 공고 기록으로 다음 공모전·대외활동·장학금·교환학생 모집 시기를 미리 알려 드려요.',
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#2547d0' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#2a3cf5' };
+
+/** Radar sweep drawn as a planner ring: the app's mark. */
+function Mark() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden>
+      <circle cx="15" cy="15" r="13" fill="none" stroke="#fff" strokeWidth="2.5" />
+      <circle cx="15" cy="15" r="7" fill="none" stroke="#fff" strokeOpacity=".55" strokeWidth="2" />
+      <path d="M15 15 L15 2 A13 13 0 0 1 27.4 11 Z" fill="#fff04a" />
+      <circle cx="15" cy="15" r="2.4" fill="#fff" />
+    </svg>
+  );
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
+        />
+      </head>
       <body>
         <a className="skip" href="#main">본문으로 건너뛰기</a>
-        <header className="top">
-          <Link href="/" className="brand">
-            <span className="logo" aria-hidden>◎</span> 캠퍼스레이더
-          </Link>
-          <nav aria-label="주요 메뉴">
-            <Link href="/">예상 일정</Link>
-            <Link href="/school">우리 학교 연결</Link>
-            <Link href="/sources">외부 공고</Link>
-            <Link href="/alerts">알림 받기</Link>
-          </nav>
-        </header>
+        <div className="cover">
+          <header className="inner bar">
+            <Link href="/" className="mark">
+              <Mark /> 캠퍼스레이더
+            </Link>
+            <Nav />
+          </header>
+        </div>
         <main id="main">{children}</main>
         <footer className="foot">
-          예상 일정은 과거 게시 기록으로 계산한 참고 정보예요. 실제 일정은 반드시 원문 공고에서 확인하세요.
+          <div className="inner">
+            예상 일정은 지난 공고가 올라온 날짜로 계산한 참고 정보예요. 신청 전에 꼭 원문 공고를 확인하세요.{' '}
+            공고의 저작권은 각 학교와 기관에 있어요. 제목과 날짜만 모으고 내용은 원문으로 연결해요.{' '}
+            <Link href="/policy">수집 원칙과 삭제 요청</Link>
+          </div>
         </footer>
       </body>
     </html>

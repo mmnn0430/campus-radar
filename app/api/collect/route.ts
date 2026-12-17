@@ -9,5 +9,5 @@ export async function POST(req: Request) {
   if (!token || req.headers.get('authorization') !== `Bearer ${token}`)
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   ensureDefaults();
-  return Response.json({ results: await collectAll() });
+  return Response.json({ results: await collectAll({ scheduled: true }) });
 }

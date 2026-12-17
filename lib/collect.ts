@@ -1,15 +1,15 @@
 // Fetches each enabled source politely (one request at a time, a pause
 // between pages) and stores what it finds.
-import { listSources, recordRun, upsertPostings, type NewPosting, type Source } from './db.ts';
+import { isHostBlocked, listSources, recordRun, upsertPostings, type NewPosting, type Source } from './db.ts';
+import { automationBlocked, checkRobots, MIN_RUN_GAP_MS, REQUEST_GAP_MS, USER_AGENT } from './policy.ts';
 import { parseBoard, parseRss, parseWevity, type Item } from './parse.ts';
 import { classify, isFollowUp, seriesKey, todayKst } from './text.ts';
 
-const UA = 'CampusRadar/0.2 (+https://github.com/mmnn0430/campus-radar)';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function fetchText(url: string, timeoutMs = 12_000): Promise<string> {
   const res = await fetch(url, {
-    headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml,application/xml,*/*' },
+    headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,application/xml,*/*' },
     redirect: 'follow',
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -63,14 +63,27 @@ export function toPostings(source: Source, items: Item[]): NewPosting[] {
   }));
 }
 
+/** Why a source must not be fetched right now, or null when it may be. */
+export async function refusal(source: Source, fetcher: (u: string) => Promise<string>) {
+  const host = new URL(source.url).hostname;
+  const tos = automationBlocked(host);
+  if (tos) return `${tos.name}: ${tos.reason}`;
+  const excluded = isHostBlocked(host);
+  if (excluded) return `수집 제외 사이트: ${excluded.reason}`;
+  const robots = await checkRobots(source.url, fetcher);
+  return robots.ok ? null : robots.reason!;
+}
+
 export async function collectSource(source: Source, fetcher = fetchText) {
   const today = todayKst();
   const items: Item[] = [];
   try {
+    const no = await refusal(source, fetcher);
+    if (no) throw new Error(no);
     for (let page = 1; page <= Math.max(1, source.pages); page++) {
       const url = pageUrl(source, page);
       if (!url) break;
-      if (page > 1) await sleep(1500);
+      if (page > 1) await sleep(REQUEST_GAP_MS);
       const got = parseFor(source, await fetcher(url), url, today);
       if (!got.length) {
         if (page === 1) throw new Error('목록을 찾지 못했습니다 (게시판 형식을 확인해 주세요)');
@@ -89,9 +102,11 @@ export async function collectSource(source: Source, fetcher = fetchText) {
   }
 }
 
-export async function collectAll() {
+/** Collects every enabled source. Scheduled runs skip sources checked in the last 6 hours. */
+export async function collectAll({ scheduled = false } = {}) {
   const results = [];
   for (const s of listSources().filter((s) => s.enabled)) {
+    if (scheduled && s.lastRunAt && Date.now() - Date.parse(s.lastRunAt) < MIN_RUN_GAP_MS) continue;
     results.push({ source: s.name, ...(await collectSource(s)) });
   }
   return results;

@@ -71,6 +71,11 @@ create table if not exists postings (
   created_at text not null default (datetime('now')),
   unique (source_id, url, title)
 );
+create table if not exists blocked_hosts (
+  host text primary key,
+  reason text not null,
+  created_at text not null default (datetime('now'))
+);
 create index if not exists postings_series on postings(series_key);
 create index if not exists postings_school on postings(school_id);
 `;
@@ -209,4 +214,37 @@ export function listPostings(filter: { schoolId?: string | null; seriesKey?: str
 }
 export function deletePosting(id: number) {
   getDb().prepare('delete from postings where id = ? and manual = 1').run(id);
+}
+
+/** Hosts whose owners asked not to be collected (or that an admin excluded). */
+export function listBlockedHosts(): { host: string; reason: string; createdAt: string }[] {
+  return getDb().prepare('select * from blocked_hosts order by created_at desc').all()
+    .map((r) => ({ host: String(r.host), reason: String(r.reason), createdAt: String(r.created_at) }));
+}
+export function isHostBlocked(host: string) {
+  const h = host.toLowerCase().replace(/^www\./, '');
+  return listBlockedHosts().find((b) => h === b.host || h.endsWith('.' + b.host)) ?? null;
+}
+/** Blocks a host: its sources are removed and everything collected from it is deleted. */
+export function blockHost(host: string, reason: string) {
+  const h = host.toLowerCase().replace(/^www\./, '');
+  const d = getDb();
+  d.prepare('insert into blocked_hosts (host, reason) values (?, ?) on conflict (host) do update set reason = excluded.reason').run(h, reason);
+  const match = (u: string) => {
+    try {
+      const x = new URL(u).hostname.toLowerCase().replace(/^www\./, '');
+      return x === h || x.endsWith('.' + h);
+    } catch {
+      return false;
+    }
+  };
+  let removed = 0;
+  d.exec('begin');
+  for (const r of d.prepare('select id, url from postings').all()) if (match(String(r.url))) { d.prepare('delete from postings where id = ?').run(Number(r.id)); removed++; }
+  for (const r of d.prepare('select id, url from sources').all()) if (match(String(r.url))) d.prepare('delete from sources where id = ?').run(Number(r.id));
+  d.exec('commit');
+  return removed;
+}
+export function unblockHost(host: string) {
+  getDb().prepare('delete from blocked_hosts where host = ?').run(host);
 }

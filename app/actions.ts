@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { collectAll, collectSource } from '@/lib/collect.ts';
-import { addSource, deletePosting, getSource, removeSource, setSourceEnabled, upsertPostings, type SourceKind } from '@/lib/db.ts';
+import { addSource, blockHost, deletePosting, getSource, removeSource, setSourceEnabled, unblockHost, upsertPostings, type SourceKind } from '@/lib/db.ts';
 import { checkPublicUrl } from '@/lib/safe-url.ts';
 import { SCHOOLS, KNOWN_BOARDS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
@@ -121,4 +121,22 @@ export async function addManual(form: FormData) {
 export async function removeManual(form: FormData) {
   deletePosting(Number(str(form, 'id')));
   revalidatePath('/', 'layout');
+}
+
+export async function excludeSite(form: FormData) {
+  const raw = str(form, 'host');
+  let host: string;
+  try {
+    host = new URL(/^https?:\/\//.test(raw) ? raw : 'https://' + raw).hostname;
+  } catch {
+    return back('/policy', '사이트 주소를 확인해 주세요', false);
+  }
+  const removed = blockHost(host, str(form, 'reason') || '사이트 운영자 요청');
+  revalidatePath('/', 'layout');
+  back('/policy', `${host}을(를) 수집에서 제외하고 모은 공고 ${removed}건을 지웠어요`);
+}
+export async function includeSite(form: FormData) {
+  unblockHost(str(form, 'host'));
+  revalidatePath('/', 'layout');
+  back('/policy', '수집 제외를 풀었어요');
 }

@@ -18,6 +18,8 @@ export type Source = {
   lastRunAt: string | null;
   lastStatus: string | null;
   lastCount: number | null;
+  /** false: someone connected it for themselves; only they (and the admin) see it. */
+  shared: boolean;
 };
 export type Posting = {
   id: number;
@@ -78,6 +80,13 @@ create table if not exists blocked_hosts (
 -- Serverless instances can race on first start; keep one row per board.
 delete from sources where id not in (select min(id) from sources group by url, ifnull(school_id, ''));
 create unique index if not exists sources_url_school on sources(url, ifnull(school_id, ''));
+create table if not exists source_owners (
+  source_id integer not null references sources(id) on delete cascade,
+  owner text not null,
+  created_at text not null default (datetime('now')),
+  primary key (source_id, owner)
+);
+create index if not exists source_owners_owner on source_owners(owner);
 create index if not exists postings_series on postings(series_key);
 create index if not exists postings_school on postings(school_id);
 `;
@@ -91,10 +100,17 @@ function makeClient(url?: string) {
   if (url.startsWith('file:') && url !== 'file::memory:') mkdirSync(dirname(url.slice(5)), { recursive: true });
   return createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
 }
+/** Tables, plus columns added after the first release. */
+export async function init(c: Client) {
+  await c.executeMultiple(SCHEMA);
+  const cols = (await c.execute('pragma table_info(sources)')).rows.map((r) => String(r.name));
+  // Boards that existed before personal boards were all shared.
+  if (!cols.includes('shared')) await c.execute('alter table sources add column shared integer not null default 1');
+}
 /** The database, with tables created on first use. */
 export async function db(): Promise<Client> {
   client ??= makeClient();
-  ready ??= client.executeMultiple(SCHEMA);
+  ready ??= init(client);
   await ready;
   return client;
 }
@@ -102,7 +118,7 @@ export async function db(): Promise<Client> {
 export async function resetDb() {
   client?.close();
   client = makeClient('file::memory:');
-  ready = client.executeMultiple(SCHEMA);
+  ready = init(client);
   await ready;
 }
 const q = async (sql: string, args: (string | number | null)[] = []) => (await db()).execute({ sql, args });
@@ -121,6 +137,7 @@ const toSource = (r: Row): Source => ({
   lastRunAt: (r.last_run_at as string) ?? null,
   lastStatus: (r.last_status as string) ?? null,
   lastCount: r.last_count == null ? null : Number(r.last_count),
+  shared: r.shared == null ? true : !!r.shared,
 });
 const toPosting = (r: Row): Posting => ({
   id: Number(r.id),
@@ -142,19 +159,93 @@ const toPosting = (r: Row): Posting => ({
 export async function listSources(): Promise<Source[]> {
   return (await q('select * from sources order by school_id is not null, school_id, id')).rows.map((r) => toSource(r as Row));
 }
+/** Boards one person sees: every shared board plus the ones they connected. */
+export async function visibleSources(owner: string | null): Promise<(Source & { mine: boolean; owners: number })[]> {
+  const rows = (await q(
+    `select s.*, (select count(*) from source_owners o where o.source_id = s.id) as owners,
+       exists (select 1 from source_owners o where o.source_id = s.id and o.owner = ?) as mine
+     from sources s order by s.school_id is not null, s.school_id, s.id`,
+    [owner ?? ''],
+  )).rows;
+  return rows
+    .map((r) => ({ ...toSource(r as Row), mine: !!r.mine, owners: Number(r.owners) }))
+    .filter((s) => s.shared || s.mine);
+}
+/** Every board nobody shares with everyone yet, for the admin. */
+export async function personalSources() {
+  return (await q(
+    `select s.*, (select count(*) from source_owners o where o.source_id = s.id) as owners
+     from sources s where s.shared = 0 order by s.id desc`,
+  )).rows.map((r) => ({ ...toSource(r as Row), owners: Number(r.owners) }));
+}
+export async function countOwned(owner: string) {
+  return Number((await q('select count(*) as n from source_owners where owner = ?', [owner])).rows[0].n);
+}
+export async function countPersonal() {
+  return Number((await q('select count(*) as n from sources where shared = 0')).rows[0].n);
+}
+/**
+ * Connects a board for one person. A board that is already shared needs
+ * nothing; one someone else connected is reused, so it is fetched once.
+ */
+export async function addPersonalSource(owner: string, s: NewSource) {
+  await q(
+    `insert or ignore into sources (name, kind, url, category, school_id, page_param, pages, shared) values (?, ?, ?, ?, ?, ?, ?, 0)`,
+    [s.name, s.kind, s.url, s.category, s.schoolId, s.pageParam, s.pages],
+  );
+  const row = (await q('select id, shared, pages from sources where url = ? and school_id is ?', [s.url, s.schoolId])).rows[0];
+  const id = Number(row.id);
+  if (row.shared) return { id, already: 'shared' as const };
+  const had = (await q('select 1 from source_owners where source_id = ? and owner = ?', [id, owner])).rows.length > 0;
+  await (await db()).batch(
+    [
+      { sql: 'insert or ignore into source_owners (source_id, owner) values (?, ?)', args: [id, owner] },
+      // Read as many pages as the person who asked for most.
+      { sql: 'update sources set pages = max(pages, ?), enabled = 1 where id = ?', args: [s.pages, id] },
+    ],
+    'write',
+  );
+  return { id, already: had ? ('mine' as const) : null };
+}
+export async function ownsSource(owner: string | null, id: number) {
+  if (!owner) return false;
+  return (await q('select 1 from source_owners where source_id = ? and owner = ?', [id, owner])).rows.length > 0;
+}
+/** Takes a personal board off one person's list; the board goes when nobody is left. */
+export async function releaseSource(owner: string, id: number) {
+  await q('delete from source_owners where source_id = ? and owner = ?', [id, owner]);
+  const left = Number((await q('select count(*) as n from source_owners where source_id = ?', [id])).rows[0].n);
+  const row = (await q('select shared from sources where id = ?', [id])).rows[0];
+  if (row && !row.shared && left === 0) await removeSource(id);
+}
+/** Makes a personal board visible to everyone (admin). */
+export async function shareSource(id: number) {
+  await q('update sources set shared = 1 where id = ?', [id]);
+}
 export async function getSource(id: number) {
   const r = (await q('select * from sources where id = ?', [id])).rows[0];
   return r ? toSource(r as Row) : null;
 }
-export async function addSource(s: Omit<Source, 'id' | 'lastRunAt' | 'lastStatus' | 'lastCount' | 'enabled'>) {
+export type NewSource = Omit<Source, 'id' | 'lastRunAt' | 'lastStatus' | 'lastCount' | 'enabled' | 'shared'>;
+export async function addSource(s: NewSource) {
   await q(
     `insert or ignore into sources (name, kind, url, category, school_id, page_param, pages) values (?, ?, ?, ?, ?, ?, ?)`,
     [s.name, s.kind, s.url, s.category, s.schoolId, s.pageParam, s.pages],
   );
-  return Number((await q('select id from sources where url = ? and school_id is ?', [s.url, s.schoolId])).rows[0].id);
+  const row = (await q('select id, shared from sources where url = ? and school_id is ?', [s.url, s.schoolId])).rows[0];
+  // An admin adding a board someone connected for themselves shares it.
+  if (!row.shared) await shareSource(Number(row.id));
+  return Number(row.id);
 }
 export async function removeSource(id: number) {
-  await q('delete from sources where id = ?', [id]);
+  await (await db()).batch(
+    [
+      { sql: 'delete from postings where source_id = ?', args: [id] },
+      { sql: 'delete from source_owners where source_id = ?', args: [id] },
+      { sql: 'delete from sources where id = ?', args: [id] },
+    ],
+    'write',
+  );
 }
 export async function setSourceEnabled(id: number, enabled: boolean) {
   await q('update sources set enabled = ? where id = ?', [enabled ? 1 : 0, id]);
@@ -197,9 +288,13 @@ export async function upsertPostings(items: NewPosting[]) {
   await (await db()).batch(stmts, 'write');
   return added;
 }
-export async function listPostings(filter: { schoolId?: string | null; seriesKey?: string } = {}): Promise<Posting[]> {
-  const where: string[] = [];
-  const args: (string | null)[] = [];
+export async function listPostings(filter: { schoolId?: string | null; seriesKey?: string; owner?: string | null } = {}): Promise<Posting[]> {
+  // Postings from personal boards show only to the people who connected them.
+  const where: string[] = [
+    `(source_id is null or source_id in (select id from sources where shared = 1)
+      or source_id in (select source_id from source_owners where owner = ?))`,
+  ];
+  const args: (string | null)[] = [filter.owner ?? ''];
   if (filter.seriesKey) {
     where.push('series_key = ?');
     args.push(filter.seriesKey);
@@ -244,6 +339,7 @@ export async function blockHost(host: string, reason: string) {
     [
       { sql: 'insert into blocked_hosts (host, reason) values (?, ?) on conflict (host) do update set reason = excluded.reason', args: [h, reason] },
       ...posts.map((id) => ({ sql: 'delete from postings where id = ?', args: [id] })),
+      ...srcs.map((id) => ({ sql: 'delete from source_owners where source_id = ?', args: [id] })),
       ...srcs.map((id) => ({ sql: 'delete from sources where id = ?', args: [id] })),
     ],
     'write',

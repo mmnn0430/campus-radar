@@ -1,3 +1,4 @@
+import { myId } from '@/lib/me.ts';
 import Link from 'next/link';
 import { schoolName } from '@/lib/schools.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
@@ -11,7 +12,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const school = await currentSchool();
   const cats = parseCats(sp.cat);
   const one = sp.cat && cats.length === 1 ? cats[0] : null;
-  const d = await dashboard(school, cats);
+  const d = await dashboard(school, cats, { owner: await myId() });
   const later = d.forecasts.filter((f) => !d.prepareNow.includes(f)).slice(0, 10);
 
   return (

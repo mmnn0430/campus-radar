@@ -1,9 +1,11 @@
-import { listPostings, listSources } from '@/lib/db.ts';
+import { listPostings, visibleSources } from '@/lib/db.ts';
+import { myId } from '@/lib/me.ts';
+import { PERSONAL } from '@/lib/policy.ts';
 import { EXTERNAL_LINKS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { addManual, removeManual, runCollect } from '../actions.ts';
-import { BoardForm, SourceList } from '../boards.tsx';
+import { BoardForm, Slots, SourceList } from '../boards.tsx';
 import { AdminOnly, Chip, Flash, ymd } from '../ui.tsx';
 import { isAdmin } from '@/lib/admin.ts';
 
@@ -13,7 +15,9 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const admin = await isAdmin();
   await ensureDefaults();
-  const external = (await listSources()).filter((s) => !s.schoolId);
+  const visible = await visibleSources(await myId());
+  const external = visible.filter((s) => !s.schoolId);
+  const used = visible.filter((s) => s.mine).length;
   const manual = (await listPostings()).filter((p) => p.manual).slice(0, 30);
 
   return (
@@ -101,7 +105,8 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
         <section className="block">
           <h2>다른 게시판 연결</h2>
           <p className="sub">한국장학재단, 지자체 장학회처럼 학교 밖 게시판이나 RSS도 연결할 수 있어요.</p>
-          <AdminOnly admin={admin} what="게시판 연결"><BoardForm schoolId={null} defaultCategory="scholarship" /></AdminOnly>
+          {!admin && <Slots used={used} />}
+          <BoardForm schoolId={null} defaultCategory="scholarship" admin={admin} full={!admin && used >= PERSONAL.perPerson} />
         </section>
       </div>
     </>

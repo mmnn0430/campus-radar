@@ -95,3 +95,15 @@ export async function checkRobots(url: string, fetcher: (u: string) => Promise<s
 export function clearRobotsCache() {
   robotsCache.clear();
 }
+
+/** Limits for boards that anyone can connect for themselves. */
+export const PERSONAL = {
+  /** Boards one browser can connect. */
+  perPerson: 5,
+  /** Pages read from a personal board (a few years of notices on most boards). */
+  maxPages: 10,
+  /** Personal boards across the whole site, so the daily run can still reach them all. */
+  total: 300,
+  /** Shortest gap between two "fetch now" presses on one personal board. */
+  refreshGapMs: 30 * 60_000,
+};

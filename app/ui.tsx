@@ -3,6 +3,7 @@ import type { Forecast } from '@/lib/forecast.ts';
 import { schoolName } from '@/lib/schools.ts';
 import { addDays, CATEGORIES, daysBetween, type Category } from '@/lib/text.ts';
 import { LEAD_DAYS } from '@/lib/view.ts';
+import { eunNeun } from '@/lib/josa.ts';
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 export const md = (iso: string) => {
@@ -177,7 +178,7 @@ export function AdminOnly({ admin, children, what }: { admin: boolean; children:
   if (admin) return <>{children}</>;
   return (
     <p className="blank">
-      {what}은(는) 관리자만 할 수 있어요. <a href="/admin">관리자 로그인</a>
+      {eunNeun(what)} 관리자만 할 수 있어요. <a href="/admin">관리자 로그인</a>
     </p>
   );
 }

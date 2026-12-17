@@ -31,3 +31,12 @@ test('a removal request deletes what came from that site', async () => {
   assert.deepEqual((await listPostings()).map((p) => p.title), ['c']);
   assert.ok(await isHostBlocked('news.example.com'));
 });
+
+test('adding the same board twice keeps one row, even without a school', async () => {
+  const { addSource, listSources, resetDb } = await import('../lib/db.ts');
+  await resetDb();
+  const s = { name: 'w', kind: 'wevity' as const, url: 'https://www.wevity.com/x', category: 'contest' as const, schoolId: null, pageParam: 'gp', pages: 1 };
+  const [a, b] = await Promise.all([addSource(s), addSource(s)]);
+  assert.equal(a, b);
+  assert.equal((await listSources()).length, 1);
+});

@@ -75,6 +75,9 @@ create table if not exists blocked_hosts (
   reason text not null,
   created_at text not null default (datetime('now'))
 );
+-- Serverless instances can race on first start; keep one row per board.
+delete from sources where id not in (select min(id) from sources group by url, ifnull(school_id, ''));
+create unique index if not exists sources_url_school on sources(url, ifnull(school_id, ''));
 create index if not exists postings_series on postings(series_key);
 create index if not exists postings_school on postings(school_id);
 `;
@@ -144,13 +147,11 @@ export async function getSource(id: number) {
   return r ? toSource(r as Row) : null;
 }
 export async function addSource(s: Omit<Source, 'id' | 'lastRunAt' | 'lastStatus' | 'lastCount' | 'enabled'>) {
-  const hit = (await q('select id from sources where url = ? and school_id is ?', [s.url, s.schoolId])).rows[0];
-  if (hit) return Number(hit.id);
-  const r = await q(
-    `insert into sources (name, kind, url, category, school_id, page_param, pages) values (?, ?, ?, ?, ?, ?, ?) returning id`,
+  await q(
+    `insert or ignore into sources (name, kind, url, category, school_id, page_param, pages) values (?, ?, ?, ?, ?, ?, ?)`,
     [s.name, s.kind, s.url, s.category, s.schoolId, s.pageParam, s.pages],
   );
-  return Number(r.rows[0].id);
+  return Number((await q('select id from sources where url = ? and school_id is ?', [s.url, s.schoolId])).rows[0].id);
 }
 export async function removeSource(id: number) {
   await q('delete from sources where id = ?', [id]);

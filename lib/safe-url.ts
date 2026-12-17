@@ -2,6 +2,7 @@
 // never asked to fetch its own network, and never a site that forbids it.
 import { isHostBlocked } from './db.ts';
 import { automationBlocked } from './policy.ts';
+import { eunNeun } from './josa.ts';
 
 export async function checkPublicUrl(raw: string, { forCollecting = true } = {}): Promise<URL> {
   let u: URL;
@@ -21,7 +22,7 @@ export async function checkPublicUrl(raw: string, { forCollecting = true } = {})
     throw new Error('공개 인터넷 주소만 쓸 수 있습니다');
   const blocked = automationBlocked(h);
   if (forCollecting && blocked)
-    throw new Error(`${blocked.name}은(는) 자동으로 모을 수 없어요(${blocked.reason}). 공고를 직접 등록해 주세요.`);
+    throw new Error(`${eunNeun(blocked.name)} 자동으로 모을 수 없어요(${blocked.reason}). 공고를 직접 등록해 주세요.`);
   const excluded = await isHostBlocked(h);
   if (excluded) throw new Error(`이 사이트는 수집 제외 목록에 있어요: ${excluded.reason}`);
   return u;

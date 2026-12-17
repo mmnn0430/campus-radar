@@ -20,6 +20,10 @@ export type Source = {
   lastCount: number | null;
   /** false: someone connected it for themselves; only they (and the admin) see it. */
   shared: boolean;
+  /** Next page to read while filling in past notices. */
+  backfillPage: number | null;
+  /** All past pages (up to `pages`) have been read once; daily runs read only the first few. */
+  historyDone: boolean;
 };
 export type Posting = {
   id: number;
@@ -87,6 +91,20 @@ create table if not exists source_owners (
   primary key (source_id, owner)
 );
 create index if not exists source_owners_owner on source_owners(owner);
+-- What a person (or '*' for everyone, set by the admin) chose to hide or bring back.
+create table if not exists posting_marks (
+  owner text not null,
+  series_key text not null,
+  mark text not null check (mark in ('hide', 'show')),
+  created_at text not null default (datetime('now')),
+  primary key (owner, series_key)
+);
+create table if not exists muted_words (
+  owner text not null,
+  word text not null,
+  created_at text not null default (datetime('now')),
+  primary key (owner, word)
+);
 create index if not exists postings_series on postings(series_key);
 create index if not exists postings_school on postings(school_id);
 `;
@@ -106,6 +124,8 @@ export async function init(c: Client) {
   const cols = (await c.execute('pragma table_info(sources)')).rows.map((r) => String(r.name));
   // Boards that existed before personal boards were all shared.
   if (!cols.includes('shared')) await c.execute('alter table sources add column shared integer not null default 1');
+  if (!cols.includes('backfill_page')) await c.execute('alter table sources add column backfill_page integer');
+  if (!cols.includes('history_done')) await c.execute('alter table sources add column history_done integer not null default 0');
 }
 /** The database, with tables created on first use. */
 export async function db(): Promise<Client> {
@@ -138,6 +158,8 @@ const toSource = (r: Row): Source => ({
   lastStatus: (r.last_status as string) ?? null,
   lastCount: r.last_count == null ? null : Number(r.last_count),
   shared: r.shared == null ? true : !!r.shared,
+  backfillPage: r.backfill_page == null ? null : Number(r.backfill_page),
+  historyDone: !!r.history_done,
 });
 const toPosting = (r: Row): Posting => ({
   id: Number(r.id),
@@ -201,7 +223,7 @@ export async function addPersonalSource(owner: string, s: NewSource) {
     [
       { sql: 'insert or ignore into source_owners (source_id, owner) values (?, ?)', args: [id, owner] },
       // Read as many pages as the person who asked for most.
-      { sql: 'update sources set pages = max(pages, ?), enabled = 1 where id = ?', args: [s.pages, id] },
+      { sql: 'update sources set history_done = case when pages < ? then 0 else history_done end, pages = max(pages, ?), enabled = 1 where id = ?', args: [s.pages, s.pages, id] },
     ],
     'write',
   );
@@ -226,7 +248,7 @@ export async function getSource(id: number) {
   const r = (await q('select * from sources where id = ?', [id])).rows[0];
   return r ? toSource(r as Row) : null;
 }
-export type NewSource = Omit<Source, 'id' | 'lastRunAt' | 'lastStatus' | 'lastCount' | 'enabled' | 'shared'>;
+export type NewSource = Omit<Source, 'id' | 'lastRunAt' | 'lastStatus' | 'lastCount' | 'enabled' | 'shared' | 'backfillPage' | 'historyDone'>;
 export async function addSource(s: NewSource) {
   await q(
     `insert or ignore into sources (name, kind, url, category, school_id, page_param, pages) values (?, ?, ?, ?, ?, ?, ?)`,
@@ -249,6 +271,14 @@ export async function removeSource(id: number) {
 }
 export async function setSourceEnabled(id: number, enabled: boolean) {
   await q('update sources set enabled = ? where id = ?', [enabled ? 1 : 0, id]);
+}
+/** Where reading past pages got to; null with done once every page was read. */
+export async function recordHistory(id: number, nextPage: number | null, done: boolean) {
+  await q('update sources set backfill_page = ?, history_done = ? where id = ?', [nextPage, done ? 1 : 0, id]);
+}
+/** Reads deeper on a board: past pages are read again from where they stopped. */
+export async function setDepth(id: number, pages: number) {
+  await q('update sources set pages = ?, history_done = 0 where id = ? and pages < ?', [pages, id, pages]);
 }
 export async function recordRun(id: number, status: string, count: number | null) {
   await q('update sources set last_run_at = ?, last_status = ?, last_count = ? where id = ?', [new Date().toISOString(), status, count, id]);
@@ -308,6 +338,14 @@ export async function listPostings(filter: { schoolId?: string | null; seriesKey
     order by coalesce(posted_at, apply_start, apply_end) desc`;
   return (await q(sql, args)).rows.map((r) => toPosting(r as Row));
 }
+/** Postings from the personal boards one person connected. */
+export async function listOwnPostings(owner: string, schoolId: string | null): Promise<Posting[]> {
+  return (await q(
+    `select p.* from postings p join source_owners o on o.source_id = p.source_id join sources s on s.id = p.source_id
+     where o.owner = ? and s.shared = 0 and (p.school_id is null or p.school_id = ?)`,
+    [owner, schoolId],
+  )).rows.map((r) => toPosting(r as Row));
+}
 export async function deletePosting(id: number) {
   await q('delete from postings where id = ? and manual = 1', [id]);
 }
@@ -348,4 +386,26 @@ export async function blockHost(host: string, reason: string) {
 }
 export async function unblockHost(host: string) {
   await q('delete from blocked_hosts where host = ?', [host]);
+}
+
+/** Owner '*' is everyone: the admin's choices. */
+export const EVERYONE = '*';
+export type Marks = Map<string, 'hide' | 'show'>;
+export async function marksFor(owner: string): Promise<Marks> {
+  const rows = (await q('select series_key, mark from posting_marks where owner = ?', [owner])).rows;
+  return new Map(rows.map((r) => [String(r.series_key), r.mark as 'hide' | 'show']));
+}
+export async function setMark(owner: string, seriesKey: string, mark: 'hide' | 'show' | null) {
+  if (mark) await q(`insert into posting_marks (owner, series_key, mark) values (?, ?, ?)
+    on conflict (owner, series_key) do update set mark = excluded.mark`, [owner, seriesKey, mark]);
+  else await q('delete from posting_marks where owner = ? and series_key = ?', [owner, seriesKey]);
+}
+export async function mutedWords(owner: string): Promise<string[]> {
+  return (await q('select word from muted_words where owner = ? order by created_at', [owner])).rows.map((r) => String(r.word));
+}
+export async function muteWord(owner: string, word: string) {
+  await q('insert or ignore into muted_words (owner, word) values (?, ?)', [owner, word]);
+}
+export async function unmuteWord(owner: string, word: string) {
+  await q('delete from muted_words where owner = ? and word = ?', [owner, word]);
 }

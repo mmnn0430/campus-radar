@@ -1,3 +1,5 @@
+import { revalidateTag } from 'next/cache';
+import { POSTINGS_TAG } from '@/lib/view.ts';
 import { collectAll } from '@/lib/collect.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
 
@@ -11,7 +13,9 @@ async function run(req: Request) {
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`)
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   await ensureDefaults();
-  return Response.json({ results: await collectAll({ scheduled: true, budgetMs: 50_000 }) });
+  const results = await collectAll({ scheduled: true, budgetMs: 50_000 });
+  revalidateTag(POSTINGS_TAG);
+  return Response.json({ results });
 }
 export const GET = run;
 export const POST = run;

@@ -42,6 +42,14 @@ GitHub에서 PR #2를 `main`에 병합하세요. Vercel은 `main`이 바뀔 때�
 
 `vercel.json`에 따라 매일 새벽 3시(한국 시간, 앞뒤 1시간 오차)에 Vercel이 `/api/collect`를 호출해요. 한 번에 50초까지만 수집하고, 남은 출처는 다음 날 이어서 해요. 무료 요금제는 하루 한 번까지만 자동 실행할 수 있어요.
 
+처음에는 위비티 마감 목록을 약 4년 전까지 거슬러 읽어야 예상 일정이 생겨요. 하루 한 번이면 한 달 넘게 걸리니, GitHub이 한 시간마다 수집을 부르도록 해 두면 며칠 안에 채워져요(`.github/workflows/collect.yml`).
+
+1. GitHub 저장소 → Settings → Secrets and variables → Actions → New repository secret
+2. `SITE_URL`: 사이트 주소(예: `https://campus-radar-j46j.vercel.app`)
+3. `CRON_SECRET`: Vercel 환경 변수의 `CRON_SECRET`과 같은 값
+
+두 값이 없으면 이 작업은 아무것도 하지 않아요.
+
 ## 문제가 생기면
 
 - 화면에 오류가 나면 Vercel 프로젝트의 **Logs**를 확인하세요. `TURSO_` 값이 틀리면 데이터베이스 연결 오류가 보여요.

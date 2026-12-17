@@ -83,3 +83,42 @@ test('은 or 는 follows how the last letter is read', async () => {
   assert.equal(eunNeun('Linkareer'), 'Linkareer은');
   assert.equal(eunNeun('2026'), '2026은');
 });
+
+test('ads, calls for children, staff hiring and school admin notices are filtered', async () => {
+  const { noiseReason } = await import('../lib/relevance.ts');
+  assert.equal(noiseReason('공모전 준비 중이라면? AI 교정 서비스 [교정의 신]과 함께!', 'contest'), '광고·홍보');
+  assert.equal(noiseReason('제1회 하이니티 X 곽재선 문화재단 10대 청소년 작가상 공모전', 'contest'), '대학생 대상이 아님');
+  assert.equal(noiseReason('그루터기 학습멘토링 같이에듀 7기 대학생 멘토 모집', 'activity'), null);
+  assert.equal(noiseReason('2027 청소년·청년 정책 아이디어 공모전', 'contest'), null);
+  assert.equal(noiseReason('2027학년도 공과대학 계약직 직원 채용 공고', 'career'), '교직원 채용');
+  assert.equal(noiseReason('2027학년도 1학기 수강신청 안내', 'etc'), '학교 행정 공지');
+  assert.equal(noiseReason('중앙도서관 동계 방학 운영시간 안내', 'etc'), '학교 행정 공지');
+  assert.equal(noiseReason('2027학년도 1학기 국가장학금 1차 신청 안내', 'scholarship'), null);
+  assert.equal(noiseReason('2027학년도 새내기 AI·SW 예비대학 참가 안내[학점인정]', 'etc'), null);
+  assert.equal(noiseReason('한-스리랑카 수교 50주년 기념 로고 공모전', 'contest'), null);
+});
+
+test('a person’s own choices come first, then the admin’s, then the automatic filter', async () => {
+  const { refine } = await import('../lib/refine.ts');
+  const p = (title: string, seriesKey: string, category = 'contest' as const) => ({
+    id: 0, sourceId: 1, sourceName: 's', schoolId: null, title, url: 'https://x', category, seriesKey,
+    postedAt: '2026-01-01', applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: false,
+  });
+  const list = [
+    p('공모전 준비 중이라면? 교정 서비스와 함께!', 'ad'),
+    p('대학생 사진 공모전', 'photo'),
+    p('대학생 영상 공모전', 'video'),
+    p('대학생 웹툰 공모전', 'toon'),
+  ];
+  const none = { mine: new Map(), everyone: new Map(), myWords: [], everyoneWords: [] };
+  assert.deepEqual(refine(list, none).hidden.map((h) => h.why.reason), ['광고·홍보']);
+
+  const r = refine(list, {
+    mine: new Map([['ad', 'show' as const], ['photo', 'hide' as const]]),
+    everyone: new Map([['toon', 'hide' as const]]),
+    myWords: ['영상'],
+    everyoneWords: [],
+  });
+  assert.deepEqual(r.kept.map((x) => x.seriesKey), ['ad']);
+  assert.deepEqual(r.hidden.map((h) => [h.p.seriesKey, h.why.by]), [['photo', 'me'], ['video', 'me'], ['toon', 'admin']]);
+});

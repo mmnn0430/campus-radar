@@ -1,7 +1,13 @@
 import type { Metadata, Viewport } from 'next';
 import Link from 'next/link';
+import { Black_Han_Sans, IBM_Plex_Sans_KR } from 'next/font/google';
 import { Nav } from './nav.tsx';
 import './globals.css';
+
+// Served from this site (no request to Google at page load). Korean glyphs come
+// in small unicode-range files, so only the characters on a page are fetched.
+const display = Black_Han_Sans({ weight: '400', subsets: ['latin'], display: 'swap', preload: false, variable: '--font-display' });
+const body = IBM_Plex_Sans_KR({ weight: ['400', '600', '700'], subsets: ['latin'], display: 'swap', preload: false, variable: '--font-body' });
 
 export const metadata: Metadata = {
   title: '캠퍼스레이더 · 공모전·장학금 예상 일정',
@@ -23,15 +29,7 @@ function Mark() {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ko">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
-        />
-      </head>
+    <html lang="ko" className={`${display.variable} ${body.variable}`}>
       <body>
         <a className="skip" href="#main">본문으로 건너뛰기</a>
         <div className="cover">
@@ -47,7 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="inner">
             예상 일정은 지난 공고가 올라온 날짜로 계산한 참고 정보예요. 신청 전에 꼭 원문 공고를 확인하세요.{' '}
             공고의 저작권은 각 학교와 기관에 있어요. 제목과 날짜만 모으고 내용은 원문으로 연결해요.{' '}
-            <Link href="/policy">수집 원칙과 삭제 요청</Link> · <Link href="/admin">관리자</Link>
+            <Link href="/hidden">숨긴 공고</Link> · <Link href="/policy">수집 원칙과 삭제 요청</Link> · <Link href="/admin">관리자</Link>
           </div>
         </footer>
       </body>

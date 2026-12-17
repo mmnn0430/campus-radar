@@ -1,12 +1,14 @@
 'use server';
 import { cookies } from 'next/headers';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { collectAll, collectSource } from '@/lib/collect.ts';
 import {
   addPersonalSource, addSource, blockHost, countOwned, countPersonal, deletePosting, getSource, ownsSource,
   releaseSource, removeSource, setSourceEnabled, shareSource, unblockHost, upsertPostings, type SourceKind,
+  EVERYONE, muteWord, setMark, unmuteWord,
 } from '@/lib/db.ts';
+import { POSTINGS_TAG } from '@/lib/view.ts';
 import { ensureMyId, myId } from '@/lib/me.ts';
 import { PERSONAL } from '@/lib/policy.ts';
 import { eunNeun } from '@/lib/josa.ts';
@@ -17,6 +19,15 @@ import { ensureDefaults } from '@/lib/setup.ts';
 import { cleanTitle, isCategory, isFollowUp, seriesKey, validIso } from '@/lib/text.ts';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
+/** Shared data changed: clear the cached postings and re-render every page. */
+function changed() {
+  revalidateTag(POSTINGS_TAG);
+  changed();
+}
+/** Only a path on this site, so a form cannot send people elsewhere. */
+const safeBack = (v: string, fallback = '/') => (/^\/(?!\/)[^\s]*$/.test(v) ? v : fallback);
+const withFlash = (path: string, msg: string, ok = true) =>
+  redirect(`${path}${path.includes('?') ? '&' : '?'}${ok ? 'ok' : 'err'}=${encodeURIComponent(msg)}`);
 const back = (path: string, msg: string, ok = true) =>
   redirect(`${path}?${ok ? 'ok' : 'err'}=${encodeURIComponent(msg)}`);
 /** Shared data (manual postings, exclusions, other people's boards) needs the admin password. */
@@ -38,7 +49,7 @@ export async function chooseSchool(form: FormData) {
   const jar = await cookies();
   if (SCHOOLS.some((s) => s.id === id)) jar.set('school', id, { maxAge: 60 * 60 * 24 * 365, path: '/' });
   else jar.delete('school');
-  revalidatePath('/', 'layout');
+  changed();
   back('/school', id ? '학교를 선택했어요' : '학교 선택을 해제했어요');
 }
 
@@ -74,7 +85,7 @@ export async function addBoard(form: FormData) {
     };
     if (admin) {
       const r = await collectSource((await getSource(await addSource(board)))!);
-      revalidatePath('/', 'layout');
+      changed();
       return back(path, `모두가 보는 게시판으로 연결했어요. ${r.status}`, r.ok);
     }
     const me = await ensureMyId();
@@ -87,17 +98,17 @@ export async function addBoard(form: FormData) {
     if (already === 'mine') return back(path, '이미 연결한 게시판이에요.');
     const s = (await getSource(id))!;
     if (minutesLeft(s.lastRunAt) > 0) {
-      revalidatePath('/', 'layout');
+      changed();
       return back(path, `게시판을 연결했어요. 다른 사람이 먼저 연결한 게시판이라 모아 둔 공고 ${s.lastCount ?? 0}건을 바로 보여 드려요.`);
     }
     const r = await collectSource(s);
     if (!r.ok) {
       // A board that cannot be read should not take up one of the person's slots.
       await releaseSource(me, id);
-      revalidatePath('/', 'layout');
+      changed();
       return back(path, `연결하지 못했어요. ${r.status.replace(/^실패: /, '')}`, false);
     }
-    revalidatePath('/', 'layout');
+    changed();
     back(path, `게시판을 연결했어요. ${r.status}`);
   } catch (e) {
     rethrow(e);
@@ -110,14 +121,14 @@ export async function addKnownBoards(form: FormData) {
   const schoolId = str(form, 'schoolId');
   const known = KNOWN_BOARDS[schoolId] || [];
   for (const b of known) await addSource({ pages: 5, ...b, kind: 'html', schoolId });
-  revalidatePath('/', 'layout');
+  changed();
   back('/school', known.length ? '확인된 게시판을 연결했어요. 공고는 오늘 밤 자동으로 모여요.' : '이 학교는 확인된 게시판이 아직 없어요', !!known.length);
 }
 
 export async function toggleSource(form: FormData) {
   await guard();
   await setSourceEnabled(Number(str(form, 'id')), str(form, 'enabled') === '1');
-  revalidatePath('/', 'layout');
+  changed();
 }
 /** The admin deletes any board; anyone else takes their own personal board off their list. */
 export async function deleteSource(form: FormData) {
@@ -129,13 +140,13 @@ export async function deleteSource(form: FormData) {
     if (!me || !(await ownsSource(me, id))) return back(path, '내가 연결한 게시판만 뺄 수 있어요', false);
     await releaseSource(me, id);
   }
-  revalidatePath('/', 'layout');
+  changed();
   back(path, '게시판을 뺐어요');
 }
 export async function shareBoard(form: FormData) {
   await guard();
   await shareSource(Number(str(form, 'id')));
-  revalidatePath('/', 'layout');
+  changed();
   back(str(form, 'from') || '/admin', '이제 모두가 이 게시판의 공고를 봐요');
 }
 
@@ -153,12 +164,12 @@ export async function runCollect(form: FormData) {
       if (wait > 0) return back(path, `${eunNeun(s.name)} 방금 확인했어요. ${wait}분 뒤에 다시 가져올 수 있어요.`, false);
     }
     const r = await collectSource(s);
-    revalidatePath('/', 'layout');
+    changed();
     back(path, `${s.name}: ${r.status}`, r.ok);
   }
   await guard();
   const all = await collectAll();
-  revalidatePath('/', 'layout');
+  changed();
   back(path, `수집 완료: ${all.map((r) => `${r.source} ${r.ok ? r.found + '건' : '실패'}`).join(', ')}`);
 }
 
@@ -194,14 +205,14 @@ export async function addManual(form: FormData) {
       manual: true,
     },
   ]);
-  revalidatePath('/', 'layout');
+  changed();
   back('/sources', '공고를 등록했어요');
 }
 
 export async function removeManual(form: FormData) {
   await guard();
   await deletePosting(Number(str(form, 'id')));
-  revalidatePath('/', 'layout');
+  changed();
 }
 
 export async function excludeSite(form: FormData) {
@@ -214,12 +225,65 @@ export async function excludeSite(form: FormData) {
     return back('/policy', '사이트 주소를 확인해 주세요', false);
   }
   const removed = await blockHost(host, str(form, 'reason') || '사이트 운영자 요청');
-  revalidatePath('/', 'layout');
+  changed();
   back('/policy', `${host}을(를) 수집에서 제외하고 모은 공고 ${removed}건을 지웠어요`);
 }
 export async function includeSite(form: FormData) {
   await guard();
   await unblockHost(str(form, 'host'));
-  revalidatePath('/', 'layout');
+  changed();
   back('/policy', '수집 제외를 풀었어요');
+}
+
+/** Hides one recurring notice: for this person, or for everyone when the admin does it. */
+export async function hidePosting(form: FormData) {
+  const key = str(form, 'key');
+  const back = safeBack(str(form, 'back'));
+  if (!key) return redirect(back);
+  if (await isAdmin()) {
+    await setMark(EVERYONE, key, 'hide');
+    changed();
+    return withFlash(back, '모두에게 숨겼어요. 숨긴 공고 화면에서 되돌릴 수 있어요.');
+  }
+  await setMark(await ensureMyId(), key, 'hide');
+  revalidatePath('/', 'layout');
+  withFlash(back, '숨겼어요. 숨긴 공고 화면에서 되돌릴 수 있어요.');
+}
+export async function showPosting(form: FormData) {
+  const key = str(form, 'key');
+  const back = safeBack(str(form, 'back'), '/hidden');
+  if (!key) return redirect(back);
+  if (await isAdmin()) {
+    await setMark(EVERYONE, key, 'show');
+    changed();
+  } else {
+    await setMark(await ensureMyId(), key, 'show');
+    revalidatePath('/', 'layout');
+  }
+  withFlash(back, '다시 보이게 했어요');
+}
+/** Muted words: titles containing one are hidden. The admin's apply to everyone. */
+export async function addMutedWord(form: FormData) {
+  const word = str(form, 'word').replace(/\s+/g, ' ');
+  if (word.length < 2 || word.length > 20) return back('/hidden', '숨길 단어는 2~20자로 적어 주세요', false);
+  if (await isAdmin()) {
+    await muteWord(EVERYONE, word);
+    changed();
+  } else {
+    await muteWord(await ensureMyId(), word);
+    revalidatePath('/', 'layout');
+  }
+  back('/hidden', `제목에 '${word}' 단어가 있는 공고를 숨겨요`);
+}
+export async function removeMutedWord(form: FormData) {
+  const word = str(form, 'word');
+  if (await isAdmin()) {
+    await unmuteWord(EVERYONE, word);
+    changed();
+  } else {
+    const me = await myId();
+    if (me) await unmuteWord(me, word);
+    revalidatePath('/', 'layout');
+  }
+  back('/hidden', `'${word}' 단어 숨기기를 풀었어요`);
 }

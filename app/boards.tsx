@@ -1,11 +1,19 @@
 import type { Source } from '@/lib/db.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { PERSONAL } from '@/lib/policy.ts';
+import { RECENT_PAGES } from '@/lib/collect.ts';
 import { addBoard, deleteSource, runCollect, shareBoard, toggleSource } from './actions.ts';
 
 const KIND = { rss: 'RSS', wevity: '위비티 목록', html: '게시판 목록' } as const;
 const when = (iso: string) =>
   new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** How far a board is read: past pages once, then the first pages daily. */
+function depth(s: Source) {
+  const recent = Math.min(s.pages, RECENT_PAGES);
+  if (s.pages <= RECENT_PAGES || s.historyDone) return `매일 앞 ${recent}쪽 확인`;
+  return `지난 기록 읽는 중(${s.backfillPage ? s.backfillPage - 1 : recent}쪽까지)`;
+}
 
 export type ListedSource = Source & { mine?: boolean; owners?: number };
 
@@ -26,7 +34,7 @@ export function SourceList({ sources, from, admin }: { sources: ListedSource[]; 
                 </span>
               )}
               <div className="meta">
-                {KIND[s.kind]}, {s.pages}쪽까지 읽기{s.enabled ? '' : ', 꺼 둠'}
+                {KIND[s.kind]}, {depth(s)}{s.enabled ? '' : ', 꺼 둠'}
                 {', '}
                 {s.lastRunAt ? `${when(s.lastRunAt)} 확인` : '아직 확인 안 함'}
               </div>

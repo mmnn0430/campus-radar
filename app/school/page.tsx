@@ -10,6 +10,8 @@ import { BoardForm, Slots, SourceList } from '../boards.tsx';
 import { Flash } from '../ui.tsx';
 
 export const dynamic = 'force-dynamic';
+// Reading a board's pages takes up to about 40 seconds.
+export const maxDuration = 60;
 
 export default async function SchoolPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;

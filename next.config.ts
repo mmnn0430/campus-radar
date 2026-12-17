@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next';
 
-const nextConfig: NextConfig = {};
-
-export default nextConfig;
+const config: NextConfig = {
+  serverExternalPackages: ['cheerio'],
+};
+export default config;

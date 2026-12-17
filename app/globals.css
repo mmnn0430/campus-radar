@@ -221,3 +221,14 @@ table.plain td { padding: 10px; border-bottom: 1px solid var(--rule); vertical-a
   .sources li { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Personal boards: drawn in pencil (dashed) until they are shared */
+.sources li.own { border-bottom-style: dashed; }
+.sources .who { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1.5px dashed var(--cobalt); border-radius: 6px; color: var(--cobalt); font-size: 12px; font-weight: 700; line-height: 20px; vertical-align: 2px; white-space: nowrap; }
+.slots { display: flex; align-items: center; gap: 14px; margin: 4px 0 16px; font-size: 14px; color: var(--ink-2); }
+.slots b { color: var(--ink); margin-right: 4px; }
+.slots .boxes { display: inline-flex; gap: 5px; flex: none; }
+.slots .boxes i { width: 18px; height: 18px; border: 2px solid var(--ink); border-radius: 4px; background: #fff; }
+.slots .boxes i.on { background: var(--now); }
+button:disabled, button:disabled:hover { background: var(--rule); color: var(--ink-2); cursor: not-allowed; }
+@media (max-width: 760px) { .slots { align-items: flex-start; flex-direction: column; gap: 6px; } }

@@ -1,11 +1,13 @@
-import { listSources } from '@/lib/db.ts';
+import { visibleSources } from '@/lib/db.ts';
+import { myId } from '@/lib/me.ts';
 import { BOARD_TYPES, KNOWN_BOARDS, SCHOOLS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
 import { currentSchool } from '@/lib/view.ts';
+import { PERSONAL } from '@/lib/policy.ts';
 import { isAdmin } from '@/lib/admin.ts';
 import { addKnownBoards, chooseSchool } from '../actions.ts';
-import { BoardForm, SourceList } from '../boards.tsx';
-import { AdminOnly, Flash } from '../ui.tsx';
+import { BoardForm, Slots, SourceList } from '../boards.tsx';
+import { Flash } from '../ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +17,10 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
   const school = await currentSchool();
   const admin = await isAdmin();
   const info = SCHOOLS.find((s) => s.id === school);
-  const mine = (await listSources()).filter((s) => s.schoolId && s.schoolId === school);
+  const me = await myId();
+  const visible = await visibleSources(me);
+  const mine = visible.filter((s) => s.schoolId && s.schoolId === school);
+  const used = visible.filter((s) => s.mine).length;
   const missingKnown = ((school && KNOWN_BOARDS[school]) || []).filter((k) => !mine.some((m) => m.url === k.url));
 
   return (
@@ -65,7 +70,6 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
                       );
                     })}
                   </div>
-                  <AdminOnly admin={admin} what="게시판 연결">
                   {missingKnown.length > 0 && (
                     <form action={addKnownBoards} className="blank" style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                       <input type="hidden" name="schoolId" value={info.id} />
@@ -73,8 +77,8 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
                       <button className="small">한 번에 연결</button>
                     </form>
                   )}
-                  <BoardForm schoolId={info.id} />
-                  </AdminOnly>
+                  {!admin && <Slots used={used} />}
+                  <BoardForm schoolId={info.id} admin={admin} full={!admin && used >= PERSONAL.perPerson} />
                 </>
               ) : (
                 <p className="blank">먼저 학교를 골라 주세요.</p>
@@ -84,7 +88,7 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
           <li>
             <div>
               <h2>공고 모으기</h2>
-              <p className="sub">연결한 게시판은 하루 한두 번 자동으로 확인해요. 바로 확인하고 싶으면 "지금 가져오기"를 누르세요.</p>
+              <p className="sub">연결한 게시판은 매일 밤 자동으로 확인해요. 내가 연결한 게시판은 "지금 가져오기"로 바로 확인할 수 있어요.</p>
               <SourceList sources={mine} from="/school" admin={admin} />
             </div>
           </li>

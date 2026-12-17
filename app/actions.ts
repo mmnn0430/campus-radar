@@ -3,7 +3,13 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { collectAll, collectSource } from '@/lib/collect.ts';
-import { addSource, blockHost, deletePosting, getSource, removeSource, setSourceEnabled, unblockHost, upsertPostings, type SourceKind } from '@/lib/db.ts';
+import {
+  addPersonalSource, addSource, blockHost, countOwned, countPersonal, deletePosting, getSource, ownsSource,
+  releaseSource, removeSource, setSourceEnabled, shareSource, unblockHost, upsertPostings, type SourceKind,
+} from '@/lib/db.ts';
+import { ensureMyId, myId } from '@/lib/me.ts';
+import { PERSONAL } from '@/lib/policy.ts';
+import { eunNeun } from '@/lib/josa.ts';
 import { checkPublicUrl } from '@/lib/safe-url.ts';
 import { isAdmin, logIn, logOut } from '@/lib/admin.ts';
 import { SCHOOLS, KNOWN_BOARDS } from '@/lib/schools.ts';
@@ -13,7 +19,7 @@ import { cleanTitle, isCategory, isFollowUp, seriesKey, validIso } from '@/lib/t
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const back = (path: string, msg: string, ok = true) =>
   redirect(`${path}?${ok ? 'ok' : 'err'}=${encodeURIComponent(msg)}`);
-/** Everything below that changes sources or data needs the admin password. */
+/** Shared data (manual postings, exclusions, other people's boards) needs the admin password. */
 async function guard() {
   if (!(await isAdmin())) redirect('/admin?err=' + encodeURIComponent('관리자만 할 수 있어요. 먼저 로그인해 주세요.'));
 }
@@ -36,9 +42,19 @@ export async function chooseSchool(form: FormData) {
   back('/school', id ? '학교를 선택했어요' : '학교 선택을 해제했어요');
 }
 
+const rethrow = (e: unknown) => {
+  if ((e as { digest?: string }).digest?.startsWith('NEXT_REDIRECT')) throw e;
+};
+const minutesLeft = (lastRunAt: string | null) =>
+  lastRunAt ? Math.ceil((PERSONAL.refreshGapMs - (Date.now() - Date.parse(lastRunAt))) / 60_000) : 0;
+
+/**
+ * Connects a board. The admin's boards are shared with everyone; anyone else
+ * connects boards for themselves, up to a few per person.
+ */
 export async function addBoard(form: FormData) {
-  await guard();
   await ensureDefaults();
+  const admin = await isAdmin();
   const schoolId = str(form, 'schoolId') || null;
   const category = str(form, 'category');
   const kind = str(form, 'kind') as SourceKind;
@@ -47,32 +63,55 @@ export async function addBoard(form: FormData) {
     const url = await checkPublicUrl(str(form, 'url'));
     if (!isCategory(category)) throw new Error('분류를 골라 주세요');
     if (kind !== 'rss' && kind !== 'html') throw new Error('형식을 골라 주세요');
-    const pages = Math.min(Math.max(Number(str(form, 'pages')) || 1, 1), 30);
-    const id = await addSource({
-      name: str(form, 'name') || url.hostname,
+    const board = {
+      name: str(form, 'name').slice(0, 60) || url.hostname,
       kind,
       url: url.toString(),
       category,
       schoolId,
-      pageParam: str(form, 'pageParam') || null,
-      pages,
-    });
-    const r = await collectSource((await getSource(id))!);
+      pageParam: str(form, 'pageParam').slice(0, 30) || null,
+      pages: Math.min(Math.max(Number(str(form, 'pages')) || 1, 1), admin ? 30 : PERSONAL.maxPages),
+    };
+    if (admin) {
+      const r = await collectSource((await getSource(await addSource(board)))!);
+      revalidatePath('/', 'layout');
+      return back(path, `모두가 보는 게시판으로 연결했어요. ${r.status}`, r.ok);
+    }
+    const me = await ensureMyId();
+    if ((await countOwned(me)) >= PERSONAL.perPerson)
+      throw new Error(`게시판은 한 사람당 ${PERSONAL.perPerson}개까지 연결할 수 있어요. 안 보는 게시판을 빼고 다시 연결해 주세요.`);
+    if ((await countPersonal()) >= PERSONAL.total)
+      throw new Error('지금은 새 게시판을 더 받을 수 없어요. 관리자에게 이 게시판을 모두에게 열어 달라고 요청해 주세요.');
+    const { id, already } = await addPersonalSource(me, board);
+    if (already === 'shared') return back(path, '이미 모두가 보는 게시판이에요. 따로 연결하지 않아도 공고가 보여요.');
+    if (already === 'mine') return back(path, '이미 연결한 게시판이에요.');
+    const s = (await getSource(id))!;
+    if (minutesLeft(s.lastRunAt) > 0) {
+      revalidatePath('/', 'layout');
+      return back(path, `게시판을 연결했어요. 다른 사람이 먼저 연결한 게시판이라 모아 둔 공고 ${s.lastCount ?? 0}건을 바로 보여 드려요.`);
+    }
+    const r = await collectSource(s);
+    if (!r.ok) {
+      // A board that cannot be read should not take up one of the person's slots.
+      await releaseSource(me, id);
+      revalidatePath('/', 'layout');
+      return back(path, `연결하지 못했어요. ${r.status.replace(/^실패: /, '')}`, false);
+    }
     revalidatePath('/', 'layout');
-    back(path, `게시판을 연결했어요. ${r.status}`, r.ok);
+    back(path, `게시판을 연결했어요. ${r.status}`);
   } catch (e) {
-    if ((e as { digest?: string }).digest?.startsWith('NEXT_REDIRECT')) throw e;
+    rethrow(e);
     back(path, (e as Error).message, false);
   }
 }
 
+/** The checked boards for a school are safe to fetch, so anyone can turn them on for everyone. */
 export async function addKnownBoards(form: FormData) {
-  await guard();
   const schoolId = str(form, 'schoolId');
-  for (const b of KNOWN_BOARDS[schoolId] || [])
-    await addSource({ pages: 5, ...b, kind: 'html', schoolId });
+  const known = KNOWN_BOARDS[schoolId] || [];
+  for (const b of known) await addSource({ pages: 5, ...b, kind: 'html', schoolId });
   revalidatePath('/', 'layout');
-  back('/school', '추천 게시판을 연결했어요. "지금 수집"을 눌러 공지를 가져오세요.');
+  back('/school', known.length ? '확인된 게시판을 연결했어요. 공고는 오늘 밤 자동으로 모여요.' : '이 학교는 확인된 게시판이 아직 없어요', !!known.length);
 }
 
 export async function toggleSource(form: FormData) {
@@ -80,23 +119,44 @@ export async function toggleSource(form: FormData) {
   await setSourceEnabled(Number(str(form, 'id')), str(form, 'enabled') === '1');
   revalidatePath('/', 'layout');
 }
+/** The admin deletes any board; anyone else takes their own personal board off their list. */
 export async function deleteSource(form: FormData) {
-  await guard();
-  await removeSource(Number(str(form, 'id')));
+  const id = Number(str(form, 'id'));
+  const path = str(form, 'from') || '/school';
+  if (await isAdmin()) await removeSource(id);
+  else {
+    const me = await myId();
+    if (!me || !(await ownsSource(me, id))) return back(path, '내가 연결한 게시판만 뺄 수 있어요', false);
+    await releaseSource(me, id);
+  }
   revalidatePath('/', 'layout');
+  back(path, '게시판을 뺐어요');
+}
+export async function shareBoard(form: FormData) {
+  await guard();
+  await shareSource(Number(str(form, 'id')));
+  revalidatePath('/', 'layout');
+  back(str(form, 'from') || '/admin', '이제 모두가 이 게시판의 공고를 봐요');
 }
 
 export async function runCollect(form: FormData) {
-  await guard();
   await ensureDefaults();
+  const admin = await isAdmin();
   const id = Number(str(form, 'id'));
   const path = str(form, 'from') || '/school';
   if (id) {
     const s = await getSource(id);
-    const r = s ? await collectSource(s) : null;
+    if (!s) return back(path, '게시판을 찾을 수 없어요', false);
+    if (!admin) {
+      if (s.shared || !(await ownsSource(await myId(), id))) return back(path, '내가 연결한 게시판만 바로 가져올 수 있어요', false);
+      const wait = minutesLeft(s.lastRunAt);
+      if (wait > 0) return back(path, `${eunNeun(s.name)} 방금 확인했어요. ${wait}분 뒤에 다시 가져올 수 있어요.`, false);
+    }
+    const r = await collectSource(s);
     revalidatePath('/', 'layout');
-    back(path, r ? `${s!.name}: ${r.status}` : '출처를 찾을 수 없어요', !!r?.ok);
+    back(path, `${s.name}: ${r.status}`, r.ok);
   }
+  await guard();
   const all = await collectAll();
   revalidatePath('/', 'layout');
   back(path, `수집 완료: ${all.map((r) => `${r.source} ${r.ok ? r.found + '건' : '실패'}`).join(', ')}`);

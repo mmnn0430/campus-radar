@@ -1,4 +1,6 @@
 import { headers } from 'next/headers';
+import { countOwned } from '@/lib/db.ts';
+import { myId } from '@/lib/me.ts';
 import { schoolName } from '@/lib/schools.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { currentSchool, parseCats } from '@/lib/view.ts';
@@ -13,7 +15,9 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
   const h = await headers();
   const host = h.get('x-forwarded-host') || h.get('host') || 'localhost:3000';
   const proto = h.get('x-forwarded-proto') || (host.startsWith('localhost') ? 'http' : 'https');
-  const q = new URLSearchParams({ ...(school ? { school } : {}), cat: cats.join(','), lead: String(lead) });
+  const me = await myId();
+  const hasMine = me ? (await countOwned(me)) > 0 : false;
+  const q = new URLSearchParams({ ...(school ? { school } : {}), cat: cats.join(','), lead: String(lead), ...(hasMine ? { me: me! } : {}) });
   const feed = `${proto}://${host}/api/calendar?${q}`;
   const webcal = feed.replace(/^https?:/, 'webcal:');
 
@@ -30,7 +34,8 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
           <li>
             <div>
               <h2>받을 공고 고르기</h2>
-              <p className="sub">{school ? `${schoolName(school)} 공지와 외부 공고를 함께 받아요.` : '지금은 외부 공고만 받아요. 학교를 고르면 학교 공지도 함께 와요.'}</p>
+              <p className="sub">{school ? `${schoolName(school)} 공지와 외부 공고를 함께 받아요.` : '지금은 외부 공고만 받아요. 학교를 고르면 학교 공지도 함께 와요.'}
+                {hasMine && ' 내가 연결한 게시판의 공고도 들어 있어요.'}</p>
               <form className="grid" method="get">
                 <div className="checks" role="group" aria-label="받을 종류">
                   {(Object.keys(CATEGORIES) as Category[]).map((c) => (
@@ -60,6 +65,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
                   <a className="btn line" href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`} target="_blank" rel="noreferrer">구글 캘린더에 추가</a>
                   <a className="btn line" href={feed}>.ics 파일 받기</a>
                 </div>
+                {hasMine && <p className="hint">이 주소로 내가 연결한 게시판의 일정도 받아요. 다른 사람에게는 보내지 마세요.</p>}
                 <p className="hint">구글 캘린더는 PC에서 다른 캘린더 추가 → URL로 추가에 위 주소를 붙여 넣어도 돼요. 사이트가 인터넷에 공개되어 있어야 캘린더 앱이 이 주소를 읽을 수 있어요.</p>
               </div>
             </div>

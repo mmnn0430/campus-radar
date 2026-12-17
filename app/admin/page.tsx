@@ -1,6 +1,9 @@
 import { adminConfigured, isAdmin } from '@/lib/admin.ts';
 import { adminLogIn, adminLogOut } from '../actions.ts';
 import { Flash } from '../ui.tsx';
+import { SourceList } from '../boards.tsx';
+import { personalSources } from '@/lib/db.ts';
+import { PERSONAL } from '@/lib/policy.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +15,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
       <div className="cover">
         <div className="inner page-head">
           <h1>관리자</h1>
-          <p>게시판 연결, 공고 등록, 수집 제외는 관리자만 할 수 있어요. 학생들은 로그인 없이 일정을 보고 알림을 구독해요.</p>
+          <p>공고 등록, 수집 제외, 모두가 보는 게시판은 관리자가 맡아요. 학생들은 로그인 없이 일정을 보고, 자기 게시판을 연결하고, 알림을 구독해요.</p>
         </div>
       </div>
       <div className="inner">
@@ -38,7 +41,22 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             )
           )}
         </section>
+        {admin && <Personal />}
       </div>
     </>
+  );
+}
+
+async function Personal() {
+  const list = await personalSources();
+  return (
+    <section className="block">
+      <h2>학생들이 연결한 게시판</h2>
+      <p className="sub">
+        학생이 자기만 보려고 연결한 게시판이에요. 쓸 만한 게시판은 "모두에게 열기"를 누르면 같은 학교 학생 모두에게 공고가 보여요.
+        지금 {list.length}개, 사이트 전체에서 {PERSONAL.total}개까지 받아요.
+      </p>
+      <SourceList sources={list} from="/admin" admin />
+    </section>
   );
 }

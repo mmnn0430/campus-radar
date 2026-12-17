@@ -1,124 +1,150 @@
-import { DAY, iso } from './campus';
+// Predicts when a recurring notice will be posted next, from the dates it was
+// posted in earlier years. Only series seen in two or more years are forecast,
+// and every forecast keeps the past dates it came from.
+import type { Posting } from './db.ts';
+import { addDays, daysBetween, todayKst, type Category } from './text.ts';
 
-// A predicted date range for one kind of date (게시일, 접수 시작일, 마감일).
-export type DateWindow = {
-  from: string;
-  to: string;
-  // Single best date. Absent when only two records exist: then the observed
-  // period itself is the answer, not one invented date.
-  center: string | null;
-  records: number;
-  // Largest gap between any two observed years, in days.
-  rangeDays: number;
-  text: string;
+export type Occurrence = { year: number; date: string; title: string; url: string; applyEnd: string | null };
+export type Forecast = {
+  seriesKey: string;
+  title: string; // expected title of the next notice
+  lastTitle: string;
+  category: Category;
+  sourceName: string;
+  schoolId: string | null;
+  basis: 'posted' | 'deadline';
+  history: Occurrence[];
+  /** Expected posting (or deadline) window in the target year. */
+  start: string;
+  end: string;
+  expected: string;
+  /** Expected application deadline when past deadlines are known. */
+  deadline: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  note: string;
+};
+export type Skipped = { seriesKey: string; title: string; reason: string };
+
+/** Day offset from Jan 1 (no leap shift: Mar 1 is always 59). */
+const dayOfYear = (iso: string) => {
+  const [, m, d] = iso.split('-').map(Number);
+  return daysBetween('2001-01-01', `2001-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+};
+const fromDayOfYear = (year: number, n: number) => {
+  const md = addDays('2001-01-01', ((n % 365) + 365) % 365).slice(5);
+  const v = `${year + Math.floor(n / 365)}-${md}`;
+  return v;
+};
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
 };
 
-const dayOfYear = (date: string) =>
-  (+new Date(`2001${date.slice(4)}`) - +new Date('2001-01-01')) / DAY;
-const fromDayOfYear = (year: number, doy: number) => {
-  const d = new Date(Date.UTC(year, 0, 1) + Math.round(doy) * DAY);
-  return iso(d);
-};
-// Phrase a date like people talk about it: 3월 초 / 중순 / 하순.
-export function period(date: string) {
-  const m = Number(date.slice(5, 7)),
-    d = Number(date.slice(8, 10));
-  return `${m}월 ${d <= 10 ? '초' : d <= 20 ? '중순' : '하순'}`;
-}
-export function periodRange(from: string, to: string) {
-  const a = period(from),
-    b = period(to);
-  return a === b ? a : `${a}~${b}`;
+/** The last title moved forward: years and editions advance, old dates drop. */
+export function nextTitle(title: string, years: number) {
+  return title
+    .replace(/\s*\((?:~|∼)?[^()]*\d{1,2}\s*[./월]\s*\d{1,2}[^()]*\)/g, '')
+    .replace(/^\s*\[?(?:마감|연장|재공고)\]?\s*/, '')
+    .replace(/(20\d{2})(?!\d)/g, (y) => String(Number(y) + years))
+    .replace(/제\s*(\d+)\s*(회|기)/g, (_, n, u) => `제${Number(n) + years}${u}`)
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-// Unwrap the year boundary so 12-28 and 01-03 are 6 days apart.
-function unwrap(days: number[]) {
-  const anchor = days[days.length - 1];
-  return days.map((d) =>
-    d - anchor > 183 ? d - 365 : anchor - d > 183 ? d + 365 : d,
-  );
-}
-
-// dates must be sorted oldest → newest, one per year.
-export function dateWindow(
-  dates: string[],
-  targetYear: number,
-  label: string,
-): DateWindow | null {
-  if (dates.length < 2) return null;
-  const days = unwrap(dates.map(dayOfYear));
-  const min = Math.min(...days),
-    max = Math.max(...days);
-  const rangeDays = Math.round(max - min);
-  if (dates.length === 2) {
-    const from = fromDayOfYear(targetYear, min),
-      to = fromDayOfYear(targetYear, max);
-    return {
-      from,
-      to,
-      center: null,
-      records: 2,
-      rangeDays,
-      text: `과거에는 ${periodRange(from, to)}에 ${label} · 기록 2회`,
-    };
+export function forecastSeries(
+  postings: Posting[],
+  today = todayKst(),
+): { forecasts: Forecast[]; skipped: Skipped[] } {
+  const bySeries = new Map<string, Posting[]>();
+  for (const p of postings) {
+    if (p.followUp || !p.seriesKey || p.seriesKey.length < 3) continue;
+    const k = `${p.schoolId ?? ''}|${p.seriesKey}`;
+    if (!bySeries.has(k)) bySeries.set(k, []);
+    bySeries.get(k)!.push(p);
   }
-  // Newer years weigh more: a contest that moved recently keeps its new slot.
-  const weights = days.map((_, i) => i + 1);
-  const total = weights.reduce((a, b) => a + b, 0);
-  const mean = days.reduce((s, d, i) => s + d * weights[i], 0) / total;
-  const sd = Math.sqrt(
-    days.reduce((s, d, i) => s + weights[i] * (d - mean) ** 2, 0) / total,
-  );
-  const half = Math.max(1, Math.round(sd));
-  const from = fromDayOfYear(targetYear, mean - half),
-    to = fromDayOfYear(targetYear, mean + half);
-  return {
-    from,
-    to,
-    center: fromDayOfYear(targetYear, mean),
-    records: dates.length,
-    rangeDays,
-    text: `${periodRange(from, to)} ${label} 예상 · 기록 ${dates.length}회, 과거 변동 ${rangeDays}일`,
-  };
-}
+  const forecasts: Forecast[] = [];
+  const skipped: Skipped[] = [];
+  for (const group of bySeries.values()) {
+    // Posting dates are the best signal; Wevity lists only give deadlines.
+    const posted = group.filter((p) => p.postedAt || p.applyStart);
+    const basis: Forecast['basis'] = posted.length >= 2 ? 'posted' : 'deadline';
+    const dated = (basis === 'posted' ? posted : group.filter((p) => p.applyEnd)).map((p) => ({
+      p,
+      date: (basis === 'posted' ? p.applyStart || p.postedAt : p.applyEnd)!,
+    }));
+    if (dated.length < 2) continue;
+    dated.sort((a, b) => a.date.localeCompare(b.date));
+    const latest = dated[dated.length - 1].p;
 
-export function variability(rangeDays: number) {
-  return rangeDays <= 10 ? '변동 작음' : rangeDays <= 30 ? '변동 있음' : '변동 큼';
-}
+    // Dates within 90 days are one occurrence (reposts, extensions). Two
+    // occurrences closer than ~9 months mean it is not a yearly event.
+    const occ: typeof dated = [];
+    for (const d of dated) {
+      const last = occ[occ.length - 1];
+      if (!last || daysBetween(last.date, d.date) > 90) occ.push(d);
+      else if (!last.p.applyEnd && d.p.applyEnd) last.p = { ...last.p, applyEnd: d.p.applyEnd };
+    }
+    if (occ.length < 2) continue;
+    if (occ.some((d, i) => i > 0 && daysBetween(occ[i - 1].date, d.date) < 270)) {
+      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: '한 해에 여러 번 열려 연 단위로 예측하지 않음' });
+      continue;
+    }
 
-export type BacktestRow = {
-  field: '게시일' | '접수 시작일' | '접수 마감일';
-  title: string;
-  year: number;
-  predicted: { from: string; to: string; center: string | null };
-  actual: string;
-  errorDays: number; // actual - nearest edge (0 when inside the window)
-  centerErrorDays: number | null;
-};
-export function backtestError(w: DateWindow, actual: string) {
-  const a = +new Date(actual);
-  const inside = a >= +new Date(w.from) && a <= +new Date(w.to);
-  const nearest = a < +new Date(w.from) ? w.from : w.to;
-  return {
-    errorDays: inside ? 0 : Math.round((a - +new Date(nearest)) / DAY),
-    centerErrorDays: w.center
-      ? Math.round((a - +new Date(w.center)) / DAY)
-      : null,
-  };
-}
-export function summarizeBacktest(rows: BacktestRow[]) {
-  const by = new Map<string, BacktestRow[]>();
-  for (const r of rows) by.set(r.field, [...(by.get(r.field) || []), r]);
-  return [...by].map(([field, list]) => {
-    const abs = list
-      .map((r) => Math.abs(r.centerErrorDays ?? r.errorDays))
-      .sort((a, b) => a - b);
-    return {
-      field,
-      count: list.length,
-      withinWindow: list.filter((r) => r.errorDays === 0).length,
-      medianAbsErrorDays: abs.length ? abs[Math.floor(abs.length / 2)] : null,
-      maxAbsErrorDays: abs.length ? abs[abs.length - 1] : null,
-    };
-  });
+    // Day-of-year values, unwrapped so late December and early January sit together.
+    let days = occ.map((d) => dayOfYear(d.date));
+    const wrap = Math.max(...days) - Math.min(...days) > 182;
+    if (wrap) days = days.map((d) => (d < 182 ? d + 365 : d));
+    // The "cycle year" an occurrence belongs to (Jan 3 after a wrap counts for the year before).
+    const cycles = occ.map((d, i) => Number(d.date.slice(0, 4)) - (days[i] >= 365 ? 1 : 0));
+    const history: Occurrence[] = occ.map((d, i) => ({
+      year: cycles[i],
+      date: d.date,
+      title: d.p.title,
+      url: d.p.url,
+      applyEnd: d.p.applyEnd,
+    }));
+    const mid = median(days);
+    const spread = Math.max(...days) - Math.min(...days);
+    const pad = history.length >= 3 ? 3 : 7;
+    const lo = Math.min(...days) - pad;
+    const hi = Math.max(...days) + pad;
+
+    // Target the next window that has not already ended or already been posted.
+    const lastYear = Math.max(...cycles);
+    let year = lastYear + 1;
+    while (fromDayOfYear(year, hi) < today) year++;
+    if (year > lastYear + 2) {
+      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: `${lastYear}년 이후 기록이 없어 중단됐을 수 있음` });
+      continue;
+    }
+
+    let deadline: string | null = null;
+    if (basis === 'posted') {
+      const lens = history.filter((h) => h.applyEnd).map((h) => daysBetween(h.date, h.applyEnd!));
+      const ok = lens.filter((n) => n >= 0 && n <= 120);
+      if (ok.length) deadline = addDays(fromDayOfYear(year, mid), median(ok));
+    }
+    const confidence: Forecast['confidence'] =
+      history.length >= 3 && spread <= 14 ? 'high' : spread <= 31 ? 'medium' : 'low';
+    const what = basis === 'posted' ? '게시' : '마감';
+    forecasts.push({
+      seriesKey: latest.seriesKey,
+      title: nextTitle(occ[occ.length - 1].p.title, year - cycles[cycles.length - 1]),
+      lastTitle: occ[occ.length - 1].p.title,
+      category: latest.category,
+      sourceName: latest.sourceName,
+      schoolId: latest.schoolId,
+      basis,
+      history: history.sort((a, b) => b.year - a.year),
+      start: fromDayOfYear(year, lo),
+      end: fromDayOfYear(year, hi),
+      expected: fromDayOfYear(year, mid),
+      deadline,
+      confidence,
+      note: `과거 ${history.length}년 동안 ${what}일 차이 최대 ${spread}일`,
+    });
+  }
+  forecasts.sort((a, b) => a.start.localeCompare(b.start));
+  return { forecasts, skipped };
 }

@@ -10,6 +10,8 @@ import { AdminOnly, Chip, Flash, ymd } from '../ui.tsx';
 import { isAdmin } from '@/lib/admin.ts';
 
 export const dynamic = 'force-dynamic';
+// Reading a board's pages takes up to about 40 seconds.
+export const maxDuration = 60;
 
 export default async function SourcesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;

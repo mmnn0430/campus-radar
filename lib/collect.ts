@@ -1,9 +1,9 @@
 // Fetches each enabled source politely (one request at a time, a pause
 // between pages) and stores what it finds.
-import { isHostBlocked, listSources, recordRun, upsertPostings, type NewPosting, type Source } from './db.ts';
+import { isHostBlocked, listSources, recordHistory, recordRun, upsertPostings, type NewPosting, type Source } from './db.ts';
 import { automationBlocked, checkRobots, MIN_RUN_GAP_MS, REQUEST_GAP_MS, USER_AGENT } from './policy.ts';
 import { parseBoard, parseRss, parseWevity, type Item } from './parse.ts';
-import { classify, isFollowUp, seriesKey, todayKst } from './text.ts';
+import { addDays, classify, isFollowUp, seriesKey, todayKst } from './text.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,26 +74,60 @@ export async function refusal(source: Source, fetcher: (u: string) => Promise<st
   return robots.ok ? null : robots.reason!;
 }
 
-export async function collectSource(source: Source, fetcher = fetchText, deadline = Infinity) {
+/** Pages every run reads to catch new notices. */
+export const RECENT_PAGES = 3;
+/** Past notices older than this are not needed for a forecast. */
+export const HISTORY_YEARS = 4;
+/** Most pages one call reads, so a run fits in a serverless time limit. */
+export const PAGES_PER_CALL = 25;
+
+/**
+ * Reads the first few pages, then, until the board's past has been read once,
+ * continues deeper from where the last run stopped. Past pages are read once,
+ * not every day.
+ */
+export async function collectSource(source: Source, fetcher = fetchText, deadline = Date.now() + 40_000) {
   const today = todayKst();
+  const cutoff = addDays(today, -365 * HISTORY_YEARS);
   const items: Item[] = [];
+  let read = 0;
+  const readPage = async (page: number) => {
+    const url = pageUrl(source, page);
+    if (!url) return null;
+    if (read > 0) await sleep(REQUEST_GAP_MS);
+    read++;
+    return parseFor(source, await fetcher(url), url, today);
+  };
+  const room = () => read < PAGES_PER_CALL && Date.now() + REQUEST_GAP_MS + 3000 < deadline;
   try {
     const no = await refusal(source, fetcher);
     if (no) throw new Error(no);
-    for (let page = 1; page <= Math.max(1, source.pages); page++) {
-      const url = pageUrl(source, page);
-      if (!url) break;
-      if (page > 1 && Date.now() + REQUEST_GAP_MS > deadline) break;
-      if (page > 1) await sleep(REQUEST_GAP_MS);
-      const got = parseFor(source, await fetcher(url), url, today);
-      if (!got.length) {
+    const recent = Math.min(Math.max(1, source.pages), RECENT_PAGES);
+    for (let page = 1; page <= recent; page++) {
+      if (page > 1 && !room()) break;
+      const got = await readPage(page);
+      if (!got?.length) {
         if (page === 1) throw new Error('목록을 찾지 못했습니다 (게시판 형식을 확인해 주세요)');
         break;
       }
       items.push(...got);
     }
+    let history = '';
+    if (!source.historyDone) {
+      let page = Math.max(source.backfillPage ?? recent + 1, recent + 1);
+      let done = page > source.pages || !pageUrl(source, page);
+      while (!done && room()) {
+        const got = await readPage(page);
+        const dates = (got ?? []).map((it) => it.postedAt ?? it.applyEnd).filter(Boolean) as string[];
+        if (got?.length) items.push(...got);
+        page++;
+        done = !got?.length || page > source.pages || (dates.length > 0 && dates.every((d) => d < cutoff));
+      }
+      await recordHistory(source.id, done ? null : page, done);
+      history = done ? ', 지난 기록 다 읽음' : `, 지난 기록 ${page - 1}쪽까지 읽음`;
+    }
     const added = await upsertPostings(toPostings(source, items));
-    const status = `성공: ${items.length}건 확인, 새 글 ${added}건`;
+    const status = `성공: ${items.length}건 확인, 새 글 ${added}건${history}`;
     await recordRun(source.id, status, items.length);
     return { ok: true as const, found: items.length, added, status };
   } catch (e) {
@@ -106,7 +140,8 @@ export async function collectSource(source: Source, fetcher = fetchText, deadlin
 /**
  * Collects every enabled source, oldest-checked first, within a time budget
  * (serverless functions have a time limit; what is left waits for the next run).
- * Scheduled runs skip sources checked in the last 6 hours.
+ * Scheduled runs skip sources checked in the last 6 hours, unless their
+ * past pages are still being read.
  */
 export async function collectAll({ scheduled = false, budgetMs = Infinity } = {}) {
   const deadline = Date.now() + budgetMs;
@@ -115,9 +150,10 @@ export async function collectAll({ scheduled = false, budgetMs = Infinity } = {}
     .filter((s) => s.enabled)
     .sort((a, b) => (a.lastRunAt ?? '').localeCompare(b.lastRunAt ?? ''));
   for (const s of sources) {
-    if (scheduled && s.lastRunAt && Date.now() - Date.parse(s.lastRunAt) < MIN_RUN_GAP_MS) continue;
+    // Boards still filling in their past keep going on every run; the rest wait 6 hours.
+    if (scheduled && s.historyDone && s.lastRunAt && Date.now() - Date.parse(s.lastRunAt) < MIN_RUN_GAP_MS) continue;
     if (Date.now() > deadline - 5000) break;
-    results.push({ source: s.name, ...(await collectSource(s, fetchText, deadline)) });
+    results.push({ source: s.name, ...(await collectSource(s, fetchText, Math.min(deadline, Date.now() + 40_000))) });
   }
   return results;
 }

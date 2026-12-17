@@ -15,7 +15,7 @@ export const isCategory = (v: unknown): v is Category =>
 
 const RULES: [Category, RegExp][] = [
   ['scholarship', /장학|학자금|등록금\s*지원|생활비\s*지원/],
-  ['intl', /교환학생|파견|해외\s*(?:연수|탐방|인턴)|어학연수|국제\s*(?:교류|학생)|유학|글로벌\s*(?:챌린지|프론티어)|방문학생|summer\s*session|exchange/i],
+  ['intl', /교환학생|파견|해외\s*(?:단기\s*)?(?:연수|탐방|인턴|봉사)|단기\s*연수|어학연수|국제\s*(?:교류|학생)|유학|글로벌\s*(?:챌린지|프론티어)|방문학생|summer\s*session|exchange/i],
   ['contest', /공모전|공모|경진대회|경연|대회|챌린지|해커톤|hackathon|challenge|contest|competition|어워즈|어워드|award/i],
   ['activity', /서포터즈|기자단|홍보대사|대외활동|봉사단|앰배서더|ambassador|멘토링|멘토\s*모집|체험단|탐방단/i],
   ['career', /채용|인턴|취업|일자리|직무|현장실습|박람회|설명회|면접|자기소개서|커리어|진로/],

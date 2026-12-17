@@ -4,6 +4,7 @@ import { schoolName } from '@/lib/schools.ts';
 import { addDays, CATEGORIES, daysBetween, type Category } from '@/lib/text.ts';
 import { LEAD_DAYS } from '@/lib/view.ts';
 import { eunNeun } from '@/lib/josa.ts';
+import { hidePosting } from './actions.ts';
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 export const md = (iso: string) => {
@@ -23,8 +24,19 @@ export function Chip({ c }: { c: Category }) {
 
 const STEADY = { high: '해마다 거의 같은 날', medium: '해마다 비슷한 시기', low: '해마다 시기가 달라요' } as const;
 
+/** A small button that hides a recurring notice and comes back to the same page. */
+export function HideButton({ seriesKey, title, back }: { seriesKey: string; title: string; back: string }) {
+  return (
+    <form action={hidePosting} className="hide">
+      <input type="hidden" name="key" value={seriesKey} />
+      <input type="hidden" name="back" value={back} />
+      <button className="x" aria-label={`${title} 숨기기`}>숨기기</button>
+    </form>
+  );
+}
+
 /** One forecast as a row: when to start, what it is, when it should open. */
-export function PrepRow({ f, today }: { f: Forecast; today: string }) {
+export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: string }) {
   const prep = addDays(f.start, -LEAD_DAYS);
   const ongoing = f.start <= today && today <= f.end;
   const toPrep = daysBetween(today, prep);
@@ -69,16 +81,17 @@ export function PrepRow({ f, today }: { f: Forecast; today: string }) {
         <b>{md(f.start)} ~ {md(f.end)}</b>
         <div>{what}이 올라올 것으로 예상</div>
         {f.deadline && <div>마감은 {md(f.deadline)} 전후</div>}
+        <HideButton seriesKey={f.seriesKey} title={f.title} back={back} />
       </div>
     </li>
   );
 }
 
-export function OpenTable({ items, today }: { items: Posting[]; today: string }) {
+export function OpenTable({ items, today, back }: { items: Posting[]; today: string; back: string }) {
   return (
     <table className="open">
       <thead>
-        <tr><th>남은 날</th><th>공고</th><th>마감</th></tr>
+        <tr><th>남은 날</th><th>공고</th><th>마감</th><th><span className="sr">숨기기</span></th></tr>
       </thead>
       <tbody>
         {items.map((p) => {
@@ -91,6 +104,7 @@ export function OpenTable({ items, today }: { items: Posting[]; today: string })
                 <div><Chip c={p.category} /> {p.organizer || p.sourceName}</div>
               </td>
               <td className="when">{md(p.applyEnd!)}</td>
+              <td className="x"><HideButton seriesKey={p.seriesKey} title={p.title} back={back} /></td>
             </tr>
           );
         })}

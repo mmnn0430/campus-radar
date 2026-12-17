@@ -68,13 +68,13 @@ export async function refusal(source: Source, fetcher: (u: string) => Promise<st
   const host = new URL(source.url).hostname;
   const tos = automationBlocked(host);
   if (tos) return `${tos.name}: ${tos.reason}`;
-  const excluded = isHostBlocked(host);
+  const excluded = await isHostBlocked(host);
   if (excluded) return `수집 제외 사이트: ${excluded.reason}`;
   const robots = await checkRobots(source.url, fetcher);
   return robots.ok ? null : robots.reason!;
 }
 
-export async function collectSource(source: Source, fetcher = fetchText) {
+export async function collectSource(source: Source, fetcher = fetchText, deadline = Infinity) {
   const today = todayKst();
   const items: Item[] = [];
   try {
@@ -83,6 +83,7 @@ export async function collectSource(source: Source, fetcher = fetchText) {
     for (let page = 1; page <= Math.max(1, source.pages); page++) {
       const url = pageUrl(source, page);
       if (!url) break;
+      if (page > 1 && Date.now() + REQUEST_GAP_MS > deadline) break;
       if (page > 1) await sleep(REQUEST_GAP_MS);
       const got = parseFor(source, await fetcher(url), url, today);
       if (!got.length) {
@@ -91,23 +92,32 @@ export async function collectSource(source: Source, fetcher = fetchText) {
       }
       items.push(...got);
     }
-    const added = upsertPostings(toPostings(source, items));
+    const added = await upsertPostings(toPostings(source, items));
     const status = `성공: ${items.length}건 확인, 새 글 ${added}건`;
-    recordRun(source.id, status, items.length);
+    await recordRun(source.id, status, items.length);
     return { ok: true as const, found: items.length, added, status };
   } catch (e) {
     const status = `실패: ${(e as Error).message}`;
-    recordRun(source.id, status, null);
+    await recordRun(source.id, status, null);
     return { ok: false as const, found: 0, added: 0, status };
   }
 }
 
-/** Collects every enabled source. Scheduled runs skip sources checked in the last 6 hours. */
-export async function collectAll({ scheduled = false } = {}) {
+/**
+ * Collects every enabled source, oldest-checked first, within a time budget
+ * (serverless functions have a time limit; what is left waits for the next run).
+ * Scheduled runs skip sources checked in the last 6 hours.
+ */
+export async function collectAll({ scheduled = false, budgetMs = Infinity } = {}) {
+  const deadline = Date.now() + budgetMs;
   const results = [];
-  for (const s of listSources().filter((s) => s.enabled)) {
+  const sources = (await listSources())
+    .filter((s) => s.enabled)
+    .sort((a, b) => (a.lastRunAt ?? '').localeCompare(b.lastRunAt ?? ''));
+  for (const s of sources) {
     if (scheduled && s.lastRunAt && Date.now() - Date.parse(s.lastRunAt) < MIN_RUN_GAP_MS) continue;
-    results.push({ source: s.name, ...(await collectSource(s)) });
+    if (Date.now() > deadline - 5000) break;
+    results.push({ source: s.name, ...(await collectSource(s, fetchText, deadline)) });
   }
   return results;
 }

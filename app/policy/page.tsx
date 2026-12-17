@@ -1,7 +1,8 @@
 import { listBlockedHosts } from '@/lib/db.ts';
 import { NO_AUTOMATION } from '@/lib/policy.ts';
 import { excludeSite, includeSite } from '../actions.ts';
-import { Flash, ymd } from '../ui.tsx';
+import { AdminOnly, Flash, ymd } from '../ui.tsx';
+import { isAdmin } from '@/lib/admin.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,8 @@ const RULES = [
 
 export default async function PolicyPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const blocked = listBlockedHosts();
+  const blocked = await listBlockedHosts();
+  const admin = await isAdmin();
   return (
     <>
       <div className="cover">
@@ -63,7 +65,8 @@ export default async function PolicyPage({ searchParams }: { searchParams: Promi
 
         <section className="block">
           <h2>삭제 요청 처리</h2>
-          <p className="sub">사이트 운영자에게 삭제 요청을 받으면 여기에 주소를 넣으세요. 그 사이트의 게시판 연결과 모은 공고가 모두 지워지고, 다시 추가할 수 없게 막아요.</p>
+          <p className="sub">사이트 운영자는 이 서비스를 운영하는 관리자에게 삭제를 요청할 수 있어요. 관리자가 요청을 받아 아래에 주소를 넣으면 그 사이트의 게시판 연결과 모은 공고가 모두 지워지고, 다시 추가할 수 없게 막혀요.</p>
+          <AdminOnly admin={admin} what="수집 제외">
           <form action={excludeSite} className="grid" style={{ maxWidth: 720 }}>
             <div className="fields">
               <label>사이트 주소<input id="ex-host" name="host" required placeholder="예: www.example.ac.kr" /></label>
@@ -71,12 +74,13 @@ export default async function PolicyPage({ searchParams }: { searchParams: Promi
             </div>
             <div><button className="danger">수집에서 빼고 지우기</button></div>
           </form>
+          </AdminOnly>
           {blocked.length > 0 && (
             <ul className="sources" style={{ marginTop: 20 }}>
               {blocked.map((b) => (
                 <li key={b.host}>
                   <div><span className="name">{b.host}</span><div className="meta">{b.reason}, {ymd(b.createdAt.slice(0, 10))}부터 제외</div></div>
-                  <form action={includeSite}><input type="hidden" name="host" value={b.host} /><button className="small quiet">제외 풀기</button></form>
+                  {admin && <form action={includeSite}><input type="hidden" name="host" value={b.host} /><button className="small quiet">제외 풀기</button></form>}
                 </li>
               ))}
             </ul>

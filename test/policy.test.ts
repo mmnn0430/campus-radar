@@ -19,15 +19,15 @@ test('sites whose terms forbid automation are refused', () => {
   assert.equal(automationBlocked('www.wevity.com'), null);
 });
 
-test('a removal request deletes what came from that site', () => {
-  resetDb();
+test('a removal request deletes what came from that site', async () => {
+  await resetDb();
   const base = { sourceId: null, sourceName: 'x', schoolId: null, category: 'contest' as const, seriesKey: 'k', postedAt: '2026-01-01', applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: true };
-  upsertPostings([
+  await upsertPostings([
     { ...base, title: 'a', url: 'https://www.example.com/1' },
     { ...base, title: 'b', url: 'https://sub.example.com/2' },
     { ...base, title: 'c', url: 'https://other.org/3' },
   ]);
-  assert.equal(blockHost('www.example.com', 'owner asked'), 2);
-  assert.deepEqual(listPostings().map((p) => p.title), ['c']);
-  assert.ok(isHostBlocked('news.example.com'));
+  assert.equal(await blockHost('www.example.com', 'owner asked'), 2);
+  assert.deepEqual((await listPostings()).map((p) => p.title), ['c']);
+  assert.ok(await isHostBlocked('news.example.com'));
 });

@@ -11,7 +11,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const school = await currentSchool();
   const cats = parseCats(sp.cat);
   const one = sp.cat && cats.length === 1 ? cats[0] : null;
-  const d = dashboard(school, cats);
+  const d = await dashboard(school, cats);
   const later = d.forecasts.filter((f) => !d.prepareNow.includes(f)).slice(0, 10);
 
   return (

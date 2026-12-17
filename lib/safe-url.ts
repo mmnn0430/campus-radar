@@ -3,7 +3,7 @@
 import { isHostBlocked } from './db.ts';
 import { automationBlocked } from './policy.ts';
 
-export function checkPublicUrl(raw: string, { forCollecting = true } = {}): URL {
+export async function checkPublicUrl(raw: string, { forCollecting = true } = {}): Promise<URL> {
   let u: URL;
   try {
     u = new URL(raw.trim());
@@ -22,7 +22,7 @@ export function checkPublicUrl(raw: string, { forCollecting = true } = {}): URL 
   const blocked = automationBlocked(h);
   if (forCollecting && blocked)
     throw new Error(`${blocked.name}은(는) 자동으로 모을 수 없어요(${blocked.reason}). 공고를 직접 등록해 주세요.`);
-  const excluded = isHostBlocked(h);
+  const excluded = await isHostBlocked(h);
   if (excluded) throw new Error(`이 사이트는 수집 제외 목록에 있어요: ${excluded.reason}`);
   return u;
 }

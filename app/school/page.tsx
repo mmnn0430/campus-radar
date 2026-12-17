@@ -2,18 +2,20 @@ import { listSources } from '@/lib/db.ts';
 import { BOARD_TYPES, KNOWN_BOARDS, SCHOOLS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
 import { currentSchool } from '@/lib/view.ts';
+import { isAdmin } from '@/lib/admin.ts';
 import { addKnownBoards, chooseSchool } from '../actions.ts';
 import { BoardForm, SourceList } from '../boards.tsx';
-import { Flash } from '../ui.tsx';
+import { AdminOnly, Flash } from '../ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SchoolPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  ensureDefaults();
+  await ensureDefaults();
   const school = await currentSchool();
+  const admin = await isAdmin();
   const info = SCHOOLS.find((s) => s.id === school);
-  const mine = listSources().filter((s) => s.schoolId && s.schoolId === school);
+  const mine = (await listSources()).filter((s) => s.schoolId && s.schoolId === school);
   const missingKnown = ((school && KNOWN_BOARDS[school]) || []).filter((k) => !mine.some((m) => m.url === k.url));
 
   return (
@@ -63,6 +65,7 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
                       );
                     })}
                   </div>
+                  <AdminOnly admin={admin} what="게시판 연결">
                   {missingKnown.length > 0 && (
                     <form action={addKnownBoards} className="blank" style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                       <input type="hidden" name="schoolId" value={info.id} />
@@ -71,6 +74,7 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
                     </form>
                   )}
                   <BoardForm schoolId={info.id} />
+                  </AdminOnly>
                 </>
               ) : (
                 <p className="blank">먼저 학교를 골라 주세요.</p>
@@ -81,7 +85,7 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
             <div>
               <h2>공고 모으기</h2>
               <p className="sub">연결한 게시판은 하루 한두 번 자동으로 확인해요. 바로 확인하고 싶으면 "지금 가져오기"를 누르세요.</p>
-              <SourceList sources={mine} from="/school" />
+              <SourceList sources={mine} from="/school" admin={admin} />
             </div>
           </li>
         </ol>

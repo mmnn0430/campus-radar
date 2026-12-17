@@ -47,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="inner">
             예상 일정은 지난 공고가 올라온 날짜로 계산한 참고 정보예요. 신청 전에 꼭 원문 공고를 확인하세요.{' '}
             공고의 저작권은 각 학교와 기관에 있어요. 제목과 날짜만 모으고 내용은 원문으로 연결해요.{' '}
-            <Link href="/policy">수집 원칙과 삭제 요청</Link>
+            <Link href="/policy">수집 원칙과 삭제 요청</Link> · <Link href="/admin">관리자</Link>
           </div>
         </footer>
       </body>

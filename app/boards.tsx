@@ -6,7 +6,7 @@ const KIND = { rss: 'RSS', wevity: '위비티 목록', html: '게시판 목록' 
 const when = (iso: string) =>
   new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function SourceList({ sources, from }: { sources: Source[]; from: string }) {
+export function SourceList({ sources, from, admin }: { sources: Source[]; from: string; admin: boolean }) {
   if (!sources.length) return <p className="blank">아직 연결한 게시판이 없어요.</p>;
   return (
     <ul className="sources">
@@ -22,7 +22,7 @@ export function SourceList({ sources, from }: { sources: Source[]; from: string 
             </div>
             {s.lastStatus && <div className={`meta${s.lastStatus.startsWith('실패') ? ' fail' : ''}`}>{s.lastStatus}</div>}
           </div>
-          <div className="row-actions">
+          {admin && <div className="row-actions">
             <form action={runCollect} className="inline">
               <input type="hidden" name="id" value={s.id} />
               <input type="hidden" name="from" value={from} />
@@ -37,7 +37,7 @@ export function SourceList({ sources, from }: { sources: Source[]; from: string 
               <input type="hidden" name="id" value={s.id} />
               <button className="small danger">삭제</button>
             </form>
-          </div>
+          </div>}
         </li>
       ))}
     </ul>

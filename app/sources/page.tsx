@@ -4,15 +4,17 @@ import { ensureDefaults } from '@/lib/setup.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { addManual, removeManual, runCollect } from '../actions.ts';
 import { BoardForm, SourceList } from '../boards.tsx';
-import { Chip, Flash, ymd } from '../ui.tsx';
+import { AdminOnly, Chip, Flash, ymd } from '../ui.tsx';
+import { isAdmin } from '@/lib/admin.ts';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SourcesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  ensureDefaults();
-  const external = listSources().filter((s) => !s.schoolId);
-  const manual = listPostings().filter((p) => p.manual).slice(0, 30);
+  const admin = await isAdmin();
+  await ensureDefaults();
+  const external = (await listSources()).filter((s) => !s.schoolId);
+  const manual = (await listPostings()).filter((p) => p.manual).slice(0, 30);
 
   return (
     <>
@@ -41,16 +43,17 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
         <section className="block">
           <h2>자동으로 모으는 곳</h2>
           <p className="sub">위비티는 하루 한두 번만 확인해요. 마감된 공고 목록도 함께 읽어서 지난 기록을 쌓아요.</p>
-          <form action={runCollect} style={{ marginBottom: 14 }}>
+          {admin && <form action={runCollect} style={{ marginBottom: 14 }}>
             <input type="hidden" name="from" value="/sources" />
             <button className="line">전부 지금 가져오기</button>
-          </form>
-          <SourceList sources={external} from="/sources" />
+          </form>}
+          <SourceList sources={external} from="/sources" admin={admin} />
         </section>
 
         <section className="block">
           <h2>공고 직접 등록</h2>
           <p className="sub">작년, 재작년 공고도 함께 등록하면 올해 일정을 예상할 수 있어요.</p>
+          <AdminOnly admin={admin} what="공고 등록">
           <form action={addManual} className="grid">
             <label>공고 제목<input id="m-title" name="title" required placeholder="예: 제7회 대학생 아이디어 공모전" /></label>
             <div className="fields">
@@ -73,6 +76,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
             </div>
             <div><button>공고 등록</button></div>
           </form>
+          </AdminOnly>
         </section>
 
         {manual.length > 0 && (
@@ -86,7 +90,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
                     <td><a href={p.url} target="_blank" rel="noreferrer">{p.title}</a><div><Chip c={p.category} /> {p.sourceName}</div></td>
                     <td>{p.postedAt ? ymd(p.postedAt) : ''}</td>
                     <td>{p.applyEnd ? ymd(p.applyEnd) : ''}</td>
-                    <td><form action={removeManual}><input type="hidden" name="id" value={p.id} /><button className="small danger">삭제</button></form></td>
+                    <td>{admin && <form action={removeManual}><input type="hidden" name="id" value={p.id} /><button className="small danger">삭제</button></form>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -97,7 +101,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
         <section className="block">
           <h2>다른 게시판 연결</h2>
           <p className="sub">한국장학재단, 지자체 장학회처럼 학교 밖 게시판이나 RSS도 연결할 수 있어요.</p>
-          <BoardForm schoolId={null} defaultCategory="scholarship" />
+          <AdminOnly admin={admin} what="게시판 연결"><BoardForm schoolId={null} defaultCategory="scholarship" /></AdminOnly>
         </section>
       </div>
     </>

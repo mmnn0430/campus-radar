@@ -21,7 +21,7 @@
 
 ## 실행
 
-Node 22.13 이상이 필요합니다 (내장 `node:sqlite` 사용).
+Node 22 이상이 필요합니다.
 
 ```bash
 npm install
@@ -30,13 +30,13 @@ npm test             # 파서·예측 테스트
 npm run collect      # 모든 출처 수집 (서버 없이)
 ```
 
-데이터는 `data/campus-radar.db`에 저장됩니다 (`DATABASE_PATH`로 변경).
+데이터는 기본적으로 `data/campus-radar.db` 파일에 저장됩니다(`DATABASE_PATH`로 변경). `TURSO_DATABASE_URL`과 `TURSO_AUTH_TOKEN`을 설정하면 Turso 데이터베이스를 씁니다.
+
+관리 기능(게시판 연결, 공고 등록, 수집 제외)은 `ADMIN_PASSWORD`로 보호됩니다. 비밀번호가 없으면 개발 모드에서는 누구나 관리자이고, 배포된 사이트에서는 아무도 관리자가 아닙니다.
 
 ## 운영
 
-- **정기 수집**: 하루 1~2회 `npm run collect`를 cron으로 돌리거나, `COLLECT_TOKEN`을 설정하고 `POST /api/collect` (헤더 `Authorization: Bearer <토큰>`)를 호출하세요. 기록이 쌓일수록 예측이 늘어납니다.
-- **배포**: SQLite 파일을 유지할 수 있는 Node 서버(Render·Fly.io·Railway·자체 서버 등)에 `npm run build && npm start`로 배포합니다. 파일 시스템이 매번 초기화되는 서버리스 환경에는 맞지 않습니다.
-- 지금은 로그인이 없어서 사이트에 들어온 누구나 게시판을 추가·삭제할 수 있습니다. 공개 배포 전에 접근 제한(예: 관리자 비밀번호)을 넣어야 합니다.
+배포 방법은 [DEPLOY.md](DEPLOY.md)에 있어요 (Vercel + Turso, 무료). 매일 한 번 Vercel Cron이 `/api/collect`를 호출해 공고를 모읍니다. 다른 스케줄러를 쓰려면 `Authorization: Bearer <CRON_SECRET>` 헤더로 같은 주소를 호출하거나 `npm run collect`를 실행하세요.
 
 ## 구조
 
@@ -46,6 +46,8 @@ npm run collect      # 모든 출처 수집 (서버 없이)
 | `lib/parse.ts` | RSS, 일반 게시판, 위비티 파서 |
 | `lib/collect.ts` | 수집 (요청 간 1.5초 간격, 인코딩 처리) |
 | `lib/forecast.ts` | 일정 예측 |
-| `lib/db.ts` | SQLite 저장소 |
+| `lib/db.ts` | 저장소 (libSQL: 로컬 파일 또는 Turso) |
+| `lib/policy.ts` | 수집 원칙: 약관 차단 목록, robots.txt, 요청 간격 |
+| `lib/admin.ts` | 관리자 비밀번호 확인 |
 | `lib/ics.ts` | 캘린더 구독 피드 |
 | `app/` | 화면 (예상 일정, 우리 학교 연결, 외부 공고, 알림 받기) |

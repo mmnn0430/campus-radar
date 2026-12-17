@@ -171,3 +171,13 @@ export function Flash({ sp }: { sp: Record<string, string | string[] | undefined
     </p>
   );
 }
+
+/** Shows admin controls, or a pointer to the admin page for everyone else. */
+export function AdminOnly({ admin, children, what }: { admin: boolean; children: React.ReactNode; what: string }) {
+  if (admin) return <>{children}</>;
+  return (
+    <p className="blank">
+      {what}은(는) 관리자만 할 수 있어요. <a href="/admin">관리자 로그인</a>
+    </p>
+  );
+}

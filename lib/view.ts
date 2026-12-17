@@ -28,9 +28,9 @@ export type Dashboard = {
   counts: { postings: number; series: number };
 };
 
-export function dashboard(schoolId: string | null, cats: Category[], today = todayKst()): Dashboard {
-  ensureDefaults();
-  const all = listPostings({ schoolId });
+export async function dashboard(schoolId: string | null, cats: Category[], today = todayKst()): Promise<Dashboard> {
+  await ensureDefaults();
+  const all = await listPostings({ schoolId });
   const { forecasts: allF } = forecastSeries(all, today);
   const forecasts = allF.filter((f) => cats.includes(f.category));
   const prepareNow = forecasts.filter((f) => addDays(f.start, -LEAD_DAYS - 30) <= today && f.end >= today);

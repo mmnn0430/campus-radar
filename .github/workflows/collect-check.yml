@@ -1,4 +1,5 @@
-# Temporary: proves a GitHub-signed token reaches this branch's preview.
+# Temporary: checks a real GitHub-signed token with lib/ghoidc.ts on the runner
+# (this branch's Vercel preview is behind Vercel's login, so it can't be called).
 name: collect-check
 on:
   push:
@@ -9,19 +10,28 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - shell: bash
+        env:
+          REPO_ID: ${{ github.repository_id }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          URL=https://campus-radar-j46j-git-claude-project-thread-oyikp1-mmnn0430.vercel.app/api/collect
-          for i in $(seq 1 16); do
-            TOKEN=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=campus-radar-collect" | jq -r .value)
-            echo "::add-mask::$TOKEN"
-            CODE=$(curl -sS --max-time 90 -o out.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$URL" || echo 000)
-            echo "try $i: $CODE $(head -c 600 out.json)"
-            [ "$CODE" = 200 ] && exit 0
-            grep -q '"reason"' out.json && exit 1
-            sleep 30
-          done
-          exit 1
+          TOKEN=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=campus-radar-collect" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          TOKEN="$TOKEN" node --experimental-strip-types --no-warnings --input-type=module -e '
+            import { expectedHere, verifyGithubToken } from "./lib/ghoidc.ts";
+            const env = { VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_ID: process.env.REPO_ID, VERCEL_GIT_COMMIT_REF: process.env.BRANCH };
+            const good = await verifyGithubToken(process.env.TOKEN, expectedHere(env));
+            const main = await verifyGithubToken(process.env.TOKEN, expectedHere({ ...env, VERCEL_GIT_COMMIT_REF: "main" }));
+            const other = await verifyGithubToken(process.env.TOKEN, expectedHere({ ...env, VERCEL_GIT_REPO_ID: "1" }));
+            console.log("this branch:", good.ok ? "accepted" : good.reason);
+            console.log("as main:", main.ok ? "accepted" : main.reason);
+            console.log("other repo:", other.ok ? "accepted" : other.reason);
+            if (!good.ok || main.reason !== "wrong branch" || other.reason !== "wrong repository") process.exit(1);
+          '

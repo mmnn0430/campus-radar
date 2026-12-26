@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 
 const LINKS = [
   ['/', '예상 일정'],
+  ['/saved', '관심 공고'],
   ['/school', '우리 학교'],
   ['/sources', '외부 공고'],
   ['/alerts', '알림 받기'],

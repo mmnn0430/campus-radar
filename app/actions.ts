@@ -7,6 +7,7 @@ import {
   addPersonalSource, addSource, blockHost, countOwned, countPersonal, deletePosting, getSource, ownsSource,
   releaseSource, removeSource, setSourceEnabled, shareSource, unblockHost, upsertPostings, type SourceKind,
   EVERYONE, muteWord, setMark, unmuteWord,
+  addInterest, countSaved, interestsFor, isSavedStatus, removeInterest, save, unsave, updateSaved,
 } from '@/lib/db.ts';
 import { POSTINGS_TAG } from '@/lib/view.ts';
 import { ensureMyId, myId } from '@/lib/me.ts';
@@ -22,7 +23,7 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 /** Shared data changed: clear the cached postings and re-render every page. */
 function changed() {
   revalidateTag(POSTINGS_TAG);
-  changed();
+  revalidatePath('/', 'layout');
 }
 /** Only a path on this site, so a form cannot send people elsewhere. */
 const safeBack = (v: string, fallback = '/') => (/^\/(?!\/)[^\s]*$/.test(v) ? v : fallback);
@@ -286,4 +287,60 @@ export async function removeMutedWord(form: FormData) {
     revalidatePath('/', 'layout');
   }
   back('/hidden', `'${word}' 단어 숨기기를 풀었어요`);
+}
+
+/** A saved notice is found again by its series, so a forecast turns into the real notice. */
+const savedTarget = (form: FormData) => ({ seriesKey: str(form, 'key'), schoolId: str(form, 'school') || null });
+const SAVED_MAX = 200;
+
+/** Saves a notice to "관심 공고", or takes it off when it is already saved. */
+export async function toggleSaved(form: FormData) {
+  const t = savedTarget(form);
+  const back = safeBack(str(form, 'back'));
+  if (!t.seriesKey) return redirect(back);
+  const me = await ensureMyId();
+  if (str(form, 'on') === '1') {
+    await unsave(me, t.seriesKey, t.schoolId);
+    revalidatePath('/', 'layout');
+    return withFlash(back, '관심 공고에서 뺐어요');
+  }
+  if ((await countSaved(me)) >= SAVED_MAX) return withFlash(back, `관심 공고는 ${SAVED_MAX}개까지 저장할 수 있어요`, false);
+  const url = str(form, 'url');
+  await save(me, { ...t, title: str(form, 'title').slice(0, 200) || t.seriesKey, url: /^https?:\/\//.test(url) ? url : '' });
+  revalidatePath('/', 'layout');
+  withFlash(back, '관심 공고에 저장했어요. 이 브라우저에만 저장돼요.');
+}
+
+/** Progress, memo and a personal deadline for a saved notice. */
+export async function editSaved(form: FormData) {
+  const t = savedTarget(form);
+  const me = await myId();
+  const status = str(form, 'status');
+  const due = str(form, 'due');
+  if (!me || !t.seriesKey) return back('/saved', '저장한 공고를 찾지 못했어요', false);
+  if (!isSavedStatus(status)) return back('/saved', '진행 상황을 골라 주세요', false);
+  if (due && !validIso(due)) return back('/saved', '날짜를 다시 골라 주세요', false);
+  await updateSaved(me, t.seriesKey, t.schoolId, { status, memo: str(form, 'memo').slice(0, 1000), due: due || null });
+  revalidatePath('/saved');
+  back('/saved', '저장했어요');
+}
+
+/** Keywords someone wants to follow, such as 반도체 or 삼성전자. */
+export async function followWord(form: FormData) {
+  const word = str(form, 'word').replace(/\s+/g, ' ');
+  const back = safeBack(str(form, 'back'));
+  if (word.length < 2 || word.length > 20) return withFlash(back, '관심 키워드는 2~20자로 적어 주세요', false);
+  const me = await ensureMyId();
+  if ((await interestsFor(me)).length >= 20) return withFlash(back, '관심 키워드는 20개까지 등록할 수 있어요', false);
+  await addInterest(me, word);
+  revalidatePath('/', 'layout');
+  withFlash(back, `'${word}' 키워드가 들어간 공고를 첫 화면에 모아 보여 드려요`);
+}
+export async function unfollowWord(form: FormData) {
+  const word = str(form, 'word');
+  const back = safeBack(str(form, 'back'));
+  const me = await myId();
+  if (me) await removeInterest(me, word);
+  revalidatePath('/', 'layout');
+  withFlash(back, `'${word}' 키워드를 뺐어요`);
 }

@@ -2,6 +2,7 @@
 // posted in earlier years. Only series seen in two or more years are forecast,
 // and every forecast keeps the past dates it came from.
 import type { Posting } from './db.ts';
+import { forecastable } from './stage.ts';
 import { addDays, daysBetween, todayKst, type Category } from './text.ts';
 
 export type Occurrence = { year: number; date: string; title: string; url: string; applyEnd: string | null };
@@ -22,6 +23,8 @@ export type Forecast = {
   deadline: string | null;
   confidence: 'high' | 'medium' | 'low';
   note: string;
+  /** The window has passed this cycle and no notice has been seen yet. */
+  late: boolean;
 };
 export type Skipped = { seriesKey: string; title: string; reason: string };
 
@@ -52,6 +55,9 @@ export function nextTitle(title: string, years: number) {
     .trim();
 }
 
+/** How long a missed window stays up as "late" before the next year's is shown. */
+export const LATE_DAYS = 30;
+
 export function forecastSeries(
   postings: Posting[],
   today = todayKst(),
@@ -59,6 +65,8 @@ export function forecastSeries(
   const bySeries = new Map<string, Posting[]>();
   for (const p of postings) {
     if (p.followUp || !p.seriesKey || p.seriesKey.length < 3) continue;
+    // Results, minutes and rule changes recur too, but nobody prepares for them.
+    if (!forecastable(p.title, p.schoolId !== null)) continue;
     const k = `${p.schoolId ?? ''}|${p.seriesKey}`;
     if (!bySeries.has(k)) bySeries.set(k, []);
     bySeries.get(k)!.push(p);
@@ -113,7 +121,10 @@ export function forecastSeries(
     // Target the next window that has not already ended or already been posted.
     const lastYear = Math.max(...cycles);
     let year = lastYear + 1;
-    while (fromDayOfYear(year, hi) < today) year++;
+    // A window that ended in the last few weeks with nothing posted stays up
+    // as "late" so people check the board, instead of jumping a year ahead.
+    const late = fromDayOfYear(year, hi) < today && daysBetween(fromDayOfYear(year, hi), today) <= LATE_DAYS;
+    if (!late) while (fromDayOfYear(year, hi) < today) year++;
     if (year > lastYear + 2) {
       skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: `${lastYear}년 이후 기록이 없어 중단됐을 수 있음` });
       continue;
@@ -143,6 +154,7 @@ export function forecastSeries(
       deadline,
       confidence,
       note: `과거 ${history.length}년 동안 ${what}일 차이 최대 ${spread}일`,
+      late,
     });
   }
   forecasts.sort((a, b) => a.start.localeCompare(b.start));

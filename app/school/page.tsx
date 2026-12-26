@@ -1,6 +1,6 @@
 import { visibleSources } from '@/lib/db.ts';
 import { myId } from '@/lib/me.ts';
-import { BOARD_TYPES, KNOWN_BOARDS, SCHOOLS } from '@/lib/schools.ts';
+import { BOARD_TYPES, KNOWN_BOARDS, SCHOOLS, UNREACHABLE_BOARDS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
 import { currentSchool } from '@/lib/view.ts';
 import { PERSONAL } from '@/lib/policy.ts';
@@ -23,6 +23,7 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
   const visible = await visibleSources(me);
   const mine = visible.filter((s) => s.schoolId && s.schoolId === school);
   const used = visible.filter((s) => s.mine).length;
+  const unreachable = (school && UNREACHABLE_BOARDS[school]) || [];
   const missingKnown = ((school && KNOWN_BOARDS[school]) || []).filter((k) => !mine.some((m) => m.url === k.url));
 
   return (
@@ -63,15 +64,29 @@ export default async function SchoolPage({ searchParams }: { searchParams: Promi
                   <div className="boards">
                     {BOARD_TYPES.map((b) => {
                       const n = mine.filter((m) => m.category === b.category).length;
+                      const blocked = !n && unreachable.some((u) => u.category === b.category);
                       return (
                         <div key={b.category}>
                           <b>{b.label}</b>
                           <span>{b.hint}</span>
-                          <em className={n ? 'on' : undefined}>{n ? `${n}개 연결됨` : '아직 없음'}</em>
+                          <em className={n ? 'on' : blocked ? 'off' : undefined}>{n ? `${n}개 연결됨` : blocked ? '자동 수집 불가' : '아직 없음'}</em>
                         </div>
                       );
                     })}
                   </div>
+                  {unreachable.length > 0 && (
+                    <div className="unreachable">
+                      <p>
+                        <b>자동으로 모을 수 없는 게시판</b>
+                        {unreachable[0].reason}. 사이트가 허락하지 않은 수집은 하지 않아요. 아래 링크에서 직접 확인해 주세요.
+                      </p>
+                      <ul>
+                        {unreachable.map((u) => (
+                          <li key={u.url}><a href={u.url} target="_blank" rel="noreferrer">{u.name}</a></li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {missingKnown.length > 0 && (
                     <form action={addKnownBoards} className="blank" style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                       <input type="hidden" name="schoolId" value={info.id} />

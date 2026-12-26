@@ -50,7 +50,7 @@ test('this year not posted yet: forecasts this year', () => {
 });
 
 test('year-boundary series stays together', () => {
-  const list = [p('동계 해외연수 안내 2024', '2024-12-28'), p('동계 해외연수 안내 2025', '2026-01-03')];
+  const list = [p('동계 해외연수 참가자 모집 2024', '2024-12-28'), p('동계 해외연수 참가자 모집 2025', '2026-01-03')];
   // 2025-12-28 equivalent was posted on 2026-01-03; both are one cycle apart.
   const f = forecastSeries(list, '2026-02-01').forecasts[0];
   assert.ok(f.start.startsWith('2026-12'));

@@ -3,6 +3,7 @@
 import { createClient, type Client, type InStatement } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { postKey } from './dedupe.ts';
 import type { Category } from './text.ts';
 export type SourceKind = 'rss' | 'html' | 'wevity';
 export type Source = {
@@ -76,6 +77,13 @@ create table if not exists postings (
   created_at text not null default (datetime('now')),
   unique (source_id, url, title)
 );
+-- Titles a notice had before its board edited it.
+create table if not exists posting_changes (
+  posting_id integer not null references postings(id) on delete cascade,
+  old_title text not null,
+  new_title text not null,
+  changed_at text not null default (datetime('now'))
+);
 create table if not exists blocked_hosts (
   host text primary key,
   reason text not null,
@@ -100,6 +108,28 @@ create table if not exists posting_marks (
   primary key (owner, series_key)
 );
 create table if not exists muted_words (
+  owner text not null,
+  word text not null,
+  created_at text not null default (datetime('now')),
+  primary key (owner, word)
+);
+-- Notices a person keeps track of, by series so a forecast carries over to
+-- the real notice when it is posted. school_id is '' for external boards.
+create table if not exists saved (
+  owner text not null,
+  series_key text not null,
+  school_id text not null default '',
+  title text not null,
+  url text not null,
+  status text not null default 'interested',
+  memo text not null default '',
+  due text,
+  created_at text not null default (datetime('now')),
+  updated_at text not null default (datetime('now')),
+  primary key (owner, series_key, school_id)
+);
+-- Words a person wants to hear about (반도체, 삼성전자...).
+create table if not exists interests (
   owner text not null,
   word text not null,
   created_at text not null default (datetime('now')),
@@ -141,6 +171,8 @@ export async function resetDb() {
   ready = init(client);
   await ready;
 }
+/** The same post read from another page of its board has the same key. */
+const linkKey = (url: string) => postKey(url) ?? url;
 const q = async (sql: string, args: (string | number | null)[] = []) => (await db()).execute({ sql, args });
 
 type Row = Record<string, unknown>;
@@ -290,14 +322,34 @@ export async function upsertPostings(items: NewPosting[]) {
   if (!items.length) return 0;
   const sourceIds = [...new Set(items.map((p) => p.sourceId))];
   const known = new Map<string, number>();
+  // Rows by link, to spot a notice whose title the board edited.
+  const byLink = new Map<string, { id: number; title: string }[]>();
   for (const sid of sourceIds)
-    for (const r of (await q('select id, url, title from postings where source_id is ?', [sid])).rows)
-      known.set(`${sid}\u001f${r.url}\u001f${r.title}`, Number(r.id));
+    for (const r of (await q('select id, url, title from postings where source_id is ?', [sid])).rows) {
+      known.set(`${sid}\u001f${linkKey(String(r.url))}\u001f${r.title}`, Number(r.id));
+      const lk = `${sid}\u001f${linkKey(String(r.url))}`;
+      if (!byLink.has(lk)) byLink.set(lk, []);
+      byLink.get(lk)!.push({ id: Number(r.id), title: String(r.title) });
+    }
+  const linkUses = new Map<string, number>();
+  for (const p of items) {
+    const lk = `${p.sourceId}\u001f${linkKey(p.url)}`;
+    linkUses.set(lk, (linkUses.get(lk) ?? 0) + 1);
+  }
   const stmts: InStatement[] = [];
   let added = 0;
   for (const p of items) {
-    const key = `${p.sourceId}\u001f${p.url}\u001f${p.title}`;
-    const id = known.get(key);
+    const key = `${p.sourceId}\u001f${linkKey(p.url)}\u001f${p.title}`;
+    let id = known.get(key);
+    const lk = `${p.sourceId}\u001f${linkKey(p.url)}`;
+    const same = byLink.get(lk);
+    // One row and one incoming item for a link that names a post: the board renamed it.
+    if (id === undefined && same?.length === 1 && linkUses.get(lk) === 1 && postKey(p.url)) {
+      id = same[0].id;
+      known.set(key, id);
+      stmts.push({ sql: 'insert into posting_changes (posting_id, old_title, new_title) values (?, ?, ?)', args: [id, same[0].title, p.title] });
+      stmts.push({ sql: 'update postings set title = ? where id = ?', args: [p.title, id] });
+    }
     if (id !== undefined) {
       stmts.push({
         sql: `update postings set category = ?, series_key = ?, posted_at = coalesce(?, posted_at), apply_start = coalesce(?, apply_start),
@@ -408,4 +460,53 @@ export async function muteWord(owner: string, word: string) {
 }
 export async function unmuteWord(owner: string, word: string) {
   await q('delete from muted_words where owner = ? and word = ?', [owner, word]);
+}
+
+/** Where a person is with a notice they saved. */
+export const SAVED_STATUS = {
+  interested: '관심 있음',
+  planned: '지원 예정',
+  preparing: '준비 중',
+  applied: '지원 완료',
+  waiting: '결과 대기',
+  passed: '합격',
+  failed: '불합격',
+  paused: '보류',
+} as const;
+export type SavedStatus = keyof typeof SAVED_STATUS;
+export const isSavedStatus = (v: unknown): v is SavedStatus => typeof v === 'string' && v in SAVED_STATUS;
+export type Saved = {
+  seriesKey: string; schoolId: string | null; title: string; url: string;
+  status: SavedStatus; memo: string; due: string | null; createdAt: string; updatedAt: string;
+};
+export async function savedFor(owner: string): Promise<Saved[]> {
+  return (await q('select * from saved where owner = ? order by created_at desc', [owner])).rows.map((r) => ({
+    seriesKey: String(r.series_key), schoolId: r.school_id ? String(r.school_id) : null, title: String(r.title), url: String(r.url),
+    status: (isSavedStatus(r.status) ? r.status : 'interested') as SavedStatus, memo: String(r.memo ?? ''), due: r.due ? String(r.due) : null,
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  }));
+}
+export async function countSaved(owner: string) {
+  return Number((await q('select count(*) n from saved where owner = ?', [owner])).rows[0].n);
+}
+export async function save(owner: string, item: { seriesKey: string; schoolId: string | null; title: string; url: string }) {
+  await q(`insert into saved (owner, series_key, school_id, title, url) values (?, ?, ?, ?, ?)
+    on conflict (owner, series_key, school_id) do update set title = excluded.title, url = excluded.url, updated_at = datetime('now')`,
+  [owner, item.seriesKey, item.schoolId ?? '', item.title, item.url]);
+}
+export async function unsave(owner: string, seriesKey: string, schoolId: string | null) {
+  await q('delete from saved where owner = ? and series_key = ? and school_id = ?', [owner, seriesKey, schoolId ?? '']);
+}
+export async function updateSaved(owner: string, seriesKey: string, schoolId: string | null, v: { status: SavedStatus; memo: string; due: string | null }) {
+  await q(`update saved set status = ?, memo = ?, due = ?, updated_at = datetime('now') where owner = ? and series_key = ? and school_id = ?`,
+    [v.status, v.memo, v.due, owner, seriesKey, schoolId ?? '']);
+}
+export async function interestsFor(owner: string): Promise<string[]> {
+  return (await q('select word from interests where owner = ? order by created_at', [owner])).rows.map((r) => String(r.word));
+}
+export async function addInterest(owner: string, word: string) {
+  await q('insert or ignore into interests (owner, word) values (?, ?)', [owner, word]);
+}
+export async function removeInterest(owner: string, word: string) {
+  await q('delete from interests where owner = ? and word = ?', [owner, word]);
 }

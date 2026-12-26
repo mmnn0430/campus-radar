@@ -122,3 +122,43 @@ test('a person’s own choices come first, then the admin’s, then the automati
   assert.deepEqual(r.kept.map((x) => x.seriesKey), ['ad']);
   assert.deepEqual(r.hidden.map((h) => [h.p.seriesKey, h.why.by]), [['photo', 'me'], ['video', 'me'], ['toon', 'admin']]);
 });
+
+test('a post seen again on a later page is updated, not added twice', async () => {
+  const { resetDb, addSource, upsertPostings, listPostings } = await import('../lib/db.ts');
+  await resetDb();
+  const sid = await addSource({ name: '창업 공지', kind: 'html', url: 'https://iac.knu.ac.kr/changup/Board?menuId=M', category: 'career', schoolId: 'knu', pageParam: 'page', pages: 3 });
+  const row = (page: number, title = 'KNU 창업 캠프 참가자 모집') => ({
+    sourceId: sid, sourceName: '창업 공지', schoolId: 'knu', title, url: `https://iac.knu.ac.kr/changup/Board?menuId=M&mode=detl&nttId=NTT_1&page=${page}`,
+    category: 'career' as const, seriesKey: 'knu 창업 캠프 참가자', postedAt: '2026-12-01', applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: false,
+  });
+  assert.equal(await upsertPostings([row(1)]), 1);
+  assert.equal(await upsertPostings([row(2)]), 0);
+  assert.equal(await upsertPostings([row(2, 'KNU 창업 캠프 참가자 모집 (기간 연장)')]), 0);
+  const all = await listPostings({});
+  assert.equal(all.length, 1);
+  assert.equal(all[0].title, 'KNU 창업 캠프 참가자 모집 (기간 연장)');
+});
+
+test('saved notices keep progress per browser, and keywords are per browser', async () => {
+  const db = await import('../lib/db.ts');
+  await db.resetDb();
+  const a = ownerOf('a'.repeat(43)), b = ownerOf('b'.repeat(43));
+  await db.save(a, { seriesKey: '버디 프로그램 참가자', schoolId: 'knu', title: '버디 프로그램 참가자 모집', url: 'https://x/1' });
+  await db.save(a, { seriesKey: '버디 프로그램 참가자', schoolId: 'knu', title: '2027 버디 프로그램 참가자 모집', url: 'https://x/2' });
+  await db.save(a, { seriesKey: '디자인 어워드', schoolId: null, title: '디자인 어워드', url: 'https://x/3' });
+  await db.updateSaved(a, '버디 프로그램 참가자', 'knu', { status: 'preparing', memo: '자기소개서', due: '2027-01-10' });
+  const mine = await db.savedFor(a);
+  assert.equal(mine.length, 2);
+  const buddy = mine.find((s) => s.schoolId === 'knu')!;
+  assert.equal(buddy.title, '2027 버디 프로그램 참가자 모집');
+  assert.equal(buddy.status, 'preparing');
+  assert.equal(buddy.due, '2027-01-10');
+  assert.equal(mine.find((s) => s.schoolId === null)!.status, 'interested');
+  assert.equal((await db.savedFor(b)).length, 0);
+  await db.unsave(a, '디자인 어워드', null);
+  assert.equal(await db.countSaved(a), 1);
+  await db.addInterest(a, '반도체');
+  await db.addInterest(a, '반도체');
+  assert.deepEqual(await db.interestsFor(a), ['반도체']);
+  assert.deepEqual(await db.interestsFor(b), []);
+});

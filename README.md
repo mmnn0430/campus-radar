@@ -38,7 +38,7 @@ npm run collect      # 모든 출처 수집 (서버 없이)
 
 ## 운영
 
-배포 방법은 [DEPLOY.md](DEPLOY.md)에 있어요 (Vercel + Turso, 무료). 매일 한 번 Vercel Cron이 `/api/collect`를 호출해 공고를 모읍니다. 다른 스케줄러를 쓰려면 `Authorization: Bearer <CRON_SECRET>` 헤더로 같은 주소를 호출하거나 `npm run collect`를 실행하세요.
+배포 방법은 [DEPLOY.md](DEPLOY.md)에 있어요 (Vercel + Turso, 무료). 매일 한 번 Vercel Cron이, 한 시간마다 GitHub Actions가 `/api/collect`를 호출해 공고를 모읍니다. GitHub Actions는 GitHub이 서명한 토큰으로 인증해서 비밀값을 복사할 필요가 없어요. 다른 스케줄러를 쓰려면 `Authorization: Bearer <CRON_SECRET>` 헤더로 같은 주소를 호출하거나 `npm run collect`를 실행하세요.
 
 ## 구조
 
@@ -50,6 +50,7 @@ npm run collect      # 모든 출처 수집 (서버 없이)
 | `lib/forecast.ts` | 일정 예측 |
 | `lib/db.ts` | 저장소 (libSQL: 로컬 파일 또는 Turso) |
 | `lib/policy.ts` | 수집 원칙: 약관 차단 목록, robots.txt, 요청 간격 |
+| `lib/ghoidc.ts` | GitHub Actions가 보낸 서명된 토큰 확인 (수집 호출 인증) |
 | `lib/admin.ts` | 관리자 비밀번호 확인 |
 | `lib/me.ts`, `lib/owner.ts` | 로그인 없는 개인 구분(브라우저 키와 그 해시) |
 | `lib/ics.ts` | 캘린더 구독 피드 |

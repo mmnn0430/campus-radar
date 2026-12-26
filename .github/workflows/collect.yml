@@ -34,5 +34,5 @@ jobs:
               -H "Authorization: Bearer $TOKEN" "$SITE_URL/api/collect" \
               || { cat out.json; echo; exit 1; }
             head -c 1500 out.json; echo
-            grep -q '"results":\[\]' out.json && break
+            if grep -q '"results":\[\]' out.json; then break; fi
           done

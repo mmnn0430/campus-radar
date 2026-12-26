@@ -1,0 +1,27 @@
+# Temporary: proves a GitHub-signed token reaches this branch's preview.
+name: collect-check
+on:
+  push:
+    branches: [claude/project-thread-oyikp1]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - shell: bash
+        run: |
+          URL=https://campus-radar-j46j-git-claude-project-thread-oyikp1-mmnn0430.vercel.app/api/collect
+          for i in $(seq 1 16); do
+            TOKEN=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=campus-radar-collect" | jq -r .value)
+            echo "::add-mask::$TOKEN"
+            CODE=$(curl -sS --max-time 90 -o out.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$URL" || echo 000)
+            echo "try $i: $CODE $(head -c 600 out.json)"
+            [ "$CODE" = 200 ] && exit 0
+            grep -q '"reason"' out.json && exit 1
+            sleep 30
+          done
+          exit 1

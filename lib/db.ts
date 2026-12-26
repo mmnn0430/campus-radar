@@ -3,6 +3,7 @@
 import { createClient, type Client, type InStatement } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { postKey } from './dedupe.ts';
 import type { Category } from './text.ts';
 export type SourceKind = 'rss' | 'html' | 'wevity';
 export type Source = {
@@ -75,6 +76,13 @@ create table if not exists postings (
   manual integer not null default 0,
   created_at text not null default (datetime('now')),
   unique (source_id, url, title)
+);
+-- Titles a notice had before its board edited it.
+create table if not exists posting_changes (
+  posting_id integer not null references postings(id) on delete cascade,
+  old_title text not null,
+  new_title text not null,
+  changed_at text not null default (datetime('now'))
 );
 create table if not exists blocked_hosts (
   host text primary key,
@@ -290,14 +298,31 @@ export async function upsertPostings(items: NewPosting[]) {
   if (!items.length) return 0;
   const sourceIds = [...new Set(items.map((p) => p.sourceId))];
   const known = new Map<string, number>();
+  // Rows by link, to spot a notice whose title the board edited.
+  const byLink = new Map<string, { id: number; title: string }[]>();
   for (const sid of sourceIds)
-    for (const r of (await q('select id, url, title from postings where source_id is ?', [sid])).rows)
+    for (const r of (await q('select id, url, title from postings where source_id is ?', [sid])).rows) {
       known.set(`${sid}\u001f${r.url}\u001f${r.title}`, Number(r.id));
+      const lk = `${sid}\u001f${r.url}`;
+      if (!byLink.has(lk)) byLink.set(lk, []);
+      byLink.get(lk)!.push({ id: Number(r.id), title: String(r.title) });
+    }
+  const linkUses = new Map<string, number>();
+  for (const p of items) linkUses.set(`${p.sourceId}\u001f${p.url}`, (linkUses.get(`${p.sourceId}\u001f${p.url}`) ?? 0) + 1);
   const stmts: InStatement[] = [];
   let added = 0;
   for (const p of items) {
     const key = `${p.sourceId}\u001f${p.url}\u001f${p.title}`;
-    const id = known.get(key);
+    let id = known.get(key);
+    const lk = `${p.sourceId}\u001f${p.url}`;
+    const same = byLink.get(lk);
+    // One row and one incoming item for a link that names a post: the board renamed it.
+    if (id === undefined && same?.length === 1 && linkUses.get(lk) === 1 && postKey(p.url)) {
+      id = same[0].id;
+      known.set(key, id);
+      stmts.push({ sql: 'insert into posting_changes (posting_id, old_title, new_title) values (?, ?, ?)', args: [id, same[0].title, p.title] });
+      stmts.push({ sql: 'update postings set title = ? where id = ?', args: [p.title, id] });
+    }
     if (id !== undefined) {
       stmts.push({
         sql: `update postings set category = ?, series_key = ?, posted_at = coalesce(?, posted_at), apply_start = coalesce(?, apply_start),

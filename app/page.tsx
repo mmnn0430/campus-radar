@@ -66,7 +66,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
 
         <section className="block">
           <h2>지금 준비할 것</h2>
-          <p className="sub">한 달 반 안에 열릴 것으로 보이는 공고예요. 예상 시작 2주 전을 준비 시작일로 잡았어요.</p>
+          <p className="sub">한 달 안에 준비를 시작해야 하는 공고예요. 장학금은 3주, 공모전은 4주, 교환학생은 8주 전처럼 종류마다 준비 기간을 다르게 잡았어요.</p>
           {d.prepareNow.length ? (
             <ol className="prep">{d.prepareNow.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} />)}</ol>
           ) : (
@@ -98,12 +98,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
 
         <section className="block">
           <h2>그다음 예상 공고</h2>
-          <p className="sub">기록이 2년 이상 쌓인 공고만 예상해요. 지금까지 {d.counts.postings}건을 모았고, 반복되는 공고 {d.counts.series}개를 찾았어요.</p>
+          <p className="sub">모집·신청 공고 가운데 2년 이상 같은 시기에 올라온 것만 예상해요. 결과 발표나 회의록처럼 준비할 필요가 없는 공고는 빼요. 공고 {d.counts.postings}건 중 {one ? `${CATEGORIES[one]} ` : ''}반복 모집 {d.counts.series}개를 찾았어요.</p>
           {later.length ? (
             <ol className="prep">{later.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} />)}</ol>
           ) : (
             <p className="blank">
-              {q ? '찾는 공고의 예상 일정이 없어요.' : <>아직 예상할 만큼 기록이 쌓이지 않았어요. 지난 공고를 거슬러 읽는 중이라 며칠 지나면 채워져요. <Link href="/school">학교 게시판을 연결</Link>하면 학교 공지도 함께 예상해요.</>}
+              {q ? '찾는 공고의 예상 일정이 없어요.' : <>예상할 수 있는 반복 모집이 아직 없어요. 같은 공고가 2년 이상 기록돼야 예상할 수 있어요. 게시판별로 몇 년 치를 읽었는지는 <Link href="/sources">외부 공고</Link>와 <Link href="/school">우리 학교</Link>에서 확인할 수 있어요.</>}
             </p>
           )}
         </section>

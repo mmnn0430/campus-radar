@@ -2,7 +2,7 @@ import type { Posting } from '@/lib/db.ts';
 import type { Forecast } from '@/lib/forecast.ts';
 import { schoolName } from '@/lib/schools.ts';
 import { addDays, CATEGORIES, daysBetween, type Category } from '@/lib/text.ts';
-import { LEAD_DAYS } from '@/lib/view.ts';
+import { LEAD_DAYS, prepDate } from '@/lib/view.ts';
 import { eunNeun } from '@/lib/josa.ts';
 import { hidePosting } from './actions.ts';
 
@@ -37,16 +37,22 @@ export function HideButton({ seriesKey, title, back }: { seriesKey: string; titl
 
 /** One forecast as a row: when to start, what it is, when it should open. */
 export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: string }) {
-  const prep = addDays(f.start, -LEAD_DAYS);
+  const prep = prepDate(f);
   const ongoing = f.start <= today && today <= f.end;
   const toPrep = daysBetween(today, prep);
-  const what = f.basis === 'posted' ? '공고' : '마감';
+  const toOpen = daysBetween(today, f.start);
+  const what = f.basis === 'posted' ? '공고가' : '마감이';
   return (
-    <li>
-      {ongoing ? (
+    <li className={f.late ? 'late' : undefined}>
+      {f.late ? (
+        <div className="dnum now">
+          확인
+          <small>예상 기간이 지났어요</small>
+        </div>
+      ) : ongoing ? (
         <div className="dnum now">
           지금
-          <small>{what} 예상 기간이에요</small>
+          <small>{f.basis === 'posted' ? '공고' : '마감'} 예상 기간이에요</small>
         </div>
       ) : toPrep <= 0 ? (
         <div className="dnum now">
@@ -55,8 +61,8 @@ export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: 
         </div>
       ) : (
         <div className="dnum">
-          D-{toPrep}
-          <small>{md(prep)} 준비 시작</small>
+          {toPrep}일
+          <small>뒤 준비 시작 · {md(prep)}</small>
         </div>
       )}
       <div className="what">
@@ -79,7 +85,8 @@ export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: 
       </div>
       <div className="window">
         <b>{md(f.start)} ~ {md(f.end)}</b>
-        <div>{what}이 올라올 것으로 예상</div>
+        <div>{f.late ? '이 기간에 올라왔어야 하는데 아직 공고를 못 찾았어요. 게시판을 직접 확인해 보세요.' : `${what} 올라올 것으로 예상`}</div>
+        {!f.late && toOpen > 0 && <div className="lead">예상 공고까지 {toOpen}일 · {eunNeun(CATEGORIES[f.category])} {LEAD_DAYS[f.category]}일 전부터 준비</div>}
         {f.deadline && <div>마감은 {md(f.deadline)} 전후</div>}
         <HideButton seriesKey={f.seriesKey} title={f.title} back={back} />
       </div>

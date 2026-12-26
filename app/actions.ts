@@ -22,7 +22,7 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 /** Shared data changed: clear the cached postings and re-render every page. */
 function changed() {
   revalidateTag(POSTINGS_TAG);
-  changed();
+  revalidatePath('/', 'layout');
 }
 /** Only a path on this site, so a form cannot send people elsewhere. */
 const safeBack = (v: string, fallback = '/') => (/^\/(?!\/)[^\s]*$/.test(v) ? v : fallback);

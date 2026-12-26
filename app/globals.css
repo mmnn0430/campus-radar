@@ -108,6 +108,8 @@ section.block { padding-block: 34px 8px; }
 .window { font-size: 15px; }
 .window b { font-weight: 700; }
 .window div { color: var(--ink-2); font-size: 14px; }
+.window .lead { margin-top: 4px; font-size: 13px; }
+.prep > li.late .dnum.now { background: #ffe1e5; color: var(--bad); }
 .steady { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700; }
 .steady.high { color: var(--good); }
 .steady.medium { color: #9a5b00; }

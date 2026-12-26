@@ -3,13 +3,17 @@
 import { cookies } from 'next/headers';
 import { unstable_cache } from 'next/cache';
 import { countOwned, EVERYONE, listOwnPostings, listPostings, marksFor, mutedWords, type Posting } from './db.ts';
+import { dedupePostings } from './dedupe.ts';
 import { forecastSeries, type Forecast } from './forecast.ts';
+import { LEAD_DAYS } from './stage.ts';
 import { matches, refine, type Choices, type Refined } from './refine.ts';
 import { ensureDefaults } from './setup.ts';
 import { SCHOOLS } from './schools.ts';
 import { addDays, CATEGORIES, isCategory, todayKst, type Category } from './text.ts';
 
-export const LEAD_DAYS = 14;
+/** The day to start preparing for a forecast notice. */
+export const prepDate = (f: Forecast) => addDays(f.start, -LEAD_DAYS[f.category]);
+export { LEAD_DAYS };
 export const POSTINGS_TAG = 'postings';
 
 export async function currentSchool(): Promise<string | null> {
@@ -48,7 +52,7 @@ export async function visiblePostings(schoolId: string | null, owner: string | n
     owner ? mutedWords(owner) : Promise.resolve([] as string[]),
   ]);
   const choices: Choices = { mine, everyone: new Map(all.marks), myWords, everyoneWords: all.words };
-  return refine([...shared, ...own], choices);
+  return refine(dedupePostings([...shared, ...own]), choices);
 }
 
 export type Dashboard = {
@@ -57,7 +61,7 @@ export type Dashboard = {
   prepareNow: Forecast[];
   open: Posting[];
   months: { month: string; items: ({ kind: 'forecast'; f: Forecast } | { kind: 'deadline'; p: Posting })[] }[];
-  counts: { postings: number; series: number; hidden: number };
+  counts: { postings: number; series: number; allSeries: number; hidden: number };
 };
 
 export async function dashboard(
@@ -68,7 +72,8 @@ export async function dashboard(
   const { kept, hidden } = await visiblePostings(schoolId, owner);
   const { forecasts: allF } = forecastSeries(kept, today);
   const forecasts = allF.filter((f) => cats.includes(f.category) && (!q || matches({ title: f.title, organizer: null, sourceName: f.sourceName }, q)));
-  const prepareNow = forecasts.filter((f) => addDays(f.start, -LEAD_DAYS - 30) <= today && f.end >= today);
+  // Start preparing within the next month, or already in the window, or late.
+  const prepareNow = forecasts.filter((f) => f.late || (addDays(prepDate(f), -30) <= today && f.end >= today));
   const open = kept
     .filter((p) => cats.includes(p.category) && !p.followUp && p.applyEnd && p.applyEnd >= today && (!q || matches(p, q)))
     .sort((a, b) => a.applyEnd!.localeCompare(b.applyEnd!));
@@ -95,6 +100,6 @@ export async function dashboard(
     prepareNow,
     open: openOnce,
     months: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, items]) => ({ month, items })),
-    counts: { postings: kept.length, series: allF.length, hidden: new Set(hidden.map((h) => h.p.seriesKey)).size },
+    counts: { postings: kept.length, series: forecasts.length, allSeries: allF.length, hidden: new Set(hidden.map((h) => h.p.seriesKey)).size },
   };
 }

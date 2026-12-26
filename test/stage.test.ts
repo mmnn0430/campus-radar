@@ -95,3 +95,23 @@ test('the same post read from different pages of its board has one key', () => {
   const c = 'https://iac.knu.ac.kr/changup/Board?menuId=MENU_CHANGUP0051&mode=detl&nttId=NTT_0000012912&page=1&searchTxt=&searchDiv=';
   assert.equal(postKey(c), postKey(c.replace('page=1', 'page=4')));
 });
+
+test('degree paperwork is not an opportunity (cases seen on the PR preview)', () => {
+  for (const t of [
+    '2027학년도 2학기 특수대학원 수료생 대상 무논문 석사학위 신청 안내',
+    '[창업대체학점] 2027학년도 2학기 창업대체학점 인정제 신청 안내',
+    '2027학년도 2학기 교직 적성 및 인성검사(1차) 신청 안내',
+    '2027학년도 2학기 응급처치 및 심폐소생술 실습 신청 안내',
+    '2027학년도 2학기 졸업자격인정 신청 안내',
+    '2028학년도 1학기 복수전공 이수 대상자 선발 안내',
+    '2028학년도 1학기 학석사 및 학석박사통합연계과정 신청 안내',
+    '2028년 1월 자율(전공)학부 학과 선택 신청 안내',
+  ]) assert.equal(stageOf(t), 'academic', t);
+  assert.equal(stageOf('2027학년도 1학기 국가장학금 1차 신청 안내'), 'call');
+  assert.equal(stageOf('2026 KNU 다양성 쇼츠 영상 공모전 참가 신청'), 'call');
+});
+
+test('graduates and degree holders can still be the audience of a call', () => {
+  assert.equal(stageOf('졸업예정자 대상 기업 인턴 모집'), 'call');
+  assert.equal(stageOf('석사 졸업생 연구원 채용 설명회 참가 신청'), 'call');
+});

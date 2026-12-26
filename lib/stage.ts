@@ -3,7 +3,7 @@
 // from calls alone; results, minutes and rule changes recur too, but nobody
 // prepares for them.
 
-export type Stage = 'call' | 'result' | 'admin' | 'info';
+export type Stage = 'call' | 'result' | 'admin' | 'academic' | 'info';
 
 const MORE = /추가\s*(?:모집|선발|접수)(?!\s*(?:결과|합격|선발자|선정자))/;
 const RESULT = new RegExp(
@@ -21,6 +21,15 @@ const ADMIN = new RegExp(
     '강의\\s*평가', '사칭', '주의\\s*안내', '보안\\s*안내',
   ].join('|'),
 );
+// Coursework and degree paperwork: students do apply, but these are routine
+// steps of a degree, not opportunities to prepare for.
+const ACADEMIC = new RegExp(
+  [
+    '학위\\s*(?:신청|수여|청구|논문)', '석사\\s*학위', '졸업\\s*(?:자격|사정|요건|시험|논문|유예|인정)', '교직', '이수\\s*대상자', '(?:복수|연계|융합|부|자기설계)\\s*전공\\s*(?:신청|이수|선발)', '학과\\s*선택', '전공\\s*선택',
+    '대체\\s*학점', '학점\\s*(?:인정|교류)', '연계\\s*과정', '인성\\s*검사', '심폐\\s*소생술', '수강\\s*(?:신청|정정|철회)', '계절\\s*(?:학기|수업)',
+    '재입학', '휴학', '복학', '전과', '조기\\s*졸업', '논문\\s*(?:제출|심사)',
+  ].join('|'),
+);
 const CALL = new RegExp(
   [
     '모집', '신청', '접수', '공모', '참가', '참여', '지원자', '지원\\s*사업', '선발\\s*(?:안내|공고|계획)?$', '선발\\s*(?:안내|공고|계획)',
@@ -35,6 +44,7 @@ export function stageOf(title: string): Stage {
   if (MORE.test(t)) return 'call';
   if (RESULT.test(t)) return 'result';
   if (ADMIN.test(t)) return 'admin';
+  if (ACADEMIC.test(t)) return 'academic';
   if (CALL.test(t)) return 'call';
   return 'info';
 }

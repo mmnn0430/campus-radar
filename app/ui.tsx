@@ -2,9 +2,9 @@ import type { Posting } from '@/lib/db.ts';
 import type { Forecast } from '@/lib/forecast.ts';
 import { schoolName } from '@/lib/schools.ts';
 import { addDays, CATEGORIES, daysBetween, type Category } from '@/lib/text.ts';
-import { LEAD_DAYS, prepDate } from '@/lib/view.ts';
+import { LEAD_DAYS, prepDate, savedKey } from '@/lib/view.ts';
 import { eunNeun } from '@/lib/josa.ts';
-import { hidePosting } from './actions.ts';
+import { hidePosting, toggleSaved } from './actions.ts';
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 export const md = (iso: string) => {
@@ -35,8 +35,25 @@ export function HideButton({ seriesKey, title, back }: { seriesKey: string; titl
   );
 }
 
+/** Saves a notice to 관심 공고, or takes it off. Kept by series so a forecast carries over. */
+export function SaveButton({ seriesKey, schoolId, title, url, back, on }: { seriesKey: string; schoolId: string | null; title: string; url: string; back: string; on: boolean }) {
+  return (
+    <form action={toggleSaved} className="save">
+      <input type="hidden" name="key" value={seriesKey} />
+      <input type="hidden" name="school" value={schoolId ?? ''} />
+      <input type="hidden" name="title" value={title} />
+      <input type="hidden" name="url" value={url} />
+      <input type="hidden" name="back" value={back} />
+      {on && <input type="hidden" name="on" value="1" />}
+      <button className={`x${on ? ' on' : ''}`} aria-pressed={on} aria-label={`${title} ${on ? '관심 해제' : '관심 등록'}`}>
+        {on ? '♥ 관심' : '♡ 관심'}
+      </button>
+    </form>
+  );
+}
+
 /** One forecast as a row: when to start, what it is, when it should open. */
-export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: string }) {
+export function PrepRow({ f, today, back, saved }: { f: Forecast; today: string; back: string; saved?: Set<string> }) {
   const prep = prepDate(f);
   const ongoing = f.start <= today && today <= f.end;
   const toPrep = daysBetween(today, prep);
@@ -88,17 +105,20 @@ export function PrepRow({ f, today, back }: { f: Forecast; today: string; back: 
         <div>{f.late ? '이 기간에 올라왔어야 하는데 아직 공고를 못 찾았어요. 게시판을 직접 확인해 보세요.' : `${what} 올라올 것으로 예상`}</div>
         {!f.late && toOpen > 0 && <div className="lead">예상 공고까지 {toOpen}일 · {eunNeun(CATEGORIES[f.category])} {LEAD_DAYS[f.category]}일 전부터 준비</div>}
         {f.deadline && <div>마감은 {md(f.deadline)} 전후</div>}
-        <HideButton seriesKey={f.seriesKey} title={f.title} back={back} />
+        <div className="acts">
+          <SaveButton seriesKey={f.seriesKey} schoolId={f.schoolId} title={f.title} url={f.history[0]?.url ?? ''} back={back} on={!!saved?.has(savedKey(f.seriesKey, f.schoolId))} />
+          <HideButton seriesKey={f.seriesKey} title={f.title} back={back} />
+        </div>
       </div>
     </li>
   );
 }
 
-export function OpenTable({ items, today, back }: { items: Posting[]; today: string; back: string }) {
+export function OpenTable({ items, today, back, saved }: { items: Posting[]; today: string; back: string; saved?: Set<string> }) {
   return (
     <table className="open">
       <thead>
-        <tr><th>남은 날</th><th>공고</th><th>마감</th><th><span className="sr">숨기기</span></th></tr>
+        <tr><th>남은 날</th><th>공고</th><th>마감</th><th><span className="sr">관심 등록과 숨기기</span></th></tr>
       </thead>
       <tbody>
         {items.map((p) => {
@@ -111,7 +131,12 @@ export function OpenTable({ items, today, back }: { items: Posting[]; today: str
                 <div><Chip c={p.category} /> {p.organizer || p.sourceName}</div>
               </td>
               <td className="when">{md(p.applyEnd!)}</td>
-              <td className="x"><HideButton seriesKey={p.seriesKey} title={p.title} back={back} /></td>
+              <td className="x">
+                <div className="acts">
+                  <SaveButton seriesKey={p.seriesKey} schoolId={p.schoolId} title={p.title} url={p.url} back={back} on={!!saved?.has(savedKey(p.seriesKey, p.schoolId))} />
+                  <HideButton seriesKey={p.seriesKey} title={p.title} back={back} />
+                </div>
+              </td>
             </tr>
           );
         })}

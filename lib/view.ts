@@ -2,7 +2,7 @@
 // by the student's school, chosen categories, search and what they hid.
 import { cookies } from 'next/headers';
 import { unstable_cache } from 'next/cache';
-import { countOwned, EVERYONE, listOwnPostings, listPostings, marksFor, mutedWords, type Posting } from './db.ts';
+import { countOwned, EVERYONE, interestsFor, listOwnPostings, listPostings, marksFor, mutedWords, savedFor, type Posting, type Saved } from './db.ts';
 import { dedupePostings } from './dedupe.ts';
 import { forecastSeries, type Forecast } from './forecast.ts';
 import { LEAD_DAYS } from './stage.ts';
@@ -62,7 +62,33 @@ export type Dashboard = {
   open: Posting[];
   months: { month: string; items: ({ kind: 'forecast'; f: Forecast } | { kind: 'deadline'; p: Posting })[] }[];
   counts: { postings: number; series: number; allSeries: number; hidden: number };
+  /** Numbers for the summary at the top: all categories, before search. */
+  summary: { dueThisWeek: number; prepare: number; openingSoon: number; saved: number };
+  saved: Tracked[];
+  savedKeys: Set<string>;
+  interests: string[];
+  interestHits: { open: Posting[]; forecasts: Forecast[] };
+  /** Closed notices matching the search, so an empty result still shows when it last ran. */
+  past: Posting[];
 };
+
+/** A saved notice and where it stands now: open, expected, or neither. */
+export type Tracked = Saved & { open: Posting | null; forecast: Forecast | null };
+export const savedKey = (seriesKey: string, schoolId: string | null) => `${seriesKey}|${schoolId ?? ''}`;
+
+/** Open calls, each once: the same call often comes from two lists (open and closed). */
+function openCalls(kept: Posting[], today: string) {
+  const seen = new Set<string>();
+  return kept
+    .filter((p) => !p.followUp && p.applyEnd && p.applyEnd >= today)
+    .sort((a, b) => a.applyEnd!.localeCompare(b.applyEnd!))
+    .filter((p) => {
+      const k = `${p.seriesKey}|${p.applyEnd}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+}
 
 export async function dashboard(
   schoolId: string | null,
@@ -74,17 +100,23 @@ export async function dashboard(
   const forecasts = allF.filter((f) => cats.includes(f.category) && (!q || matches({ title: f.title, organizer: null, sourceName: f.sourceName }, q)));
   // Start preparing within the next month, or already in the window, or late.
   const prepareNow = forecasts.filter((f) => f.late || (addDays(prepDate(f), -30) <= today && f.end >= today));
-  const open = kept
-    .filter((p) => cats.includes(p.category) && !p.followUp && p.applyEnd && p.applyEnd >= today && (!q || matches(p, q)))
-    .sort((a, b) => a.applyEnd!.localeCompare(b.applyEnd!));
-  // The same call often comes from two lists (open and closed); show it once.
-  const seen = new Set<string>();
-  const openOnce = open.filter((p) => {
-    const k = `${p.seriesKey}|${p.applyEnd}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  const allOpen = openCalls(kept, today);
+  const openOnce = allOpen.filter((p) => cats.includes(p.category) && (!q || matches(p, q)));
+  const [savedRows, interests] = owner ? await Promise.all([savedFor(owner), interestsFor(owner)]) : [[] as Saved[], [] as string[]];
+  const saved: Tracked[] = savedRows.map((s) => ({
+    ...s,
+    open: allOpen.find((p) => p.seriesKey === s.seriesKey && p.schoolId === s.schoolId) ?? null,
+    forecast: allF.find((f) => f.seriesKey === s.seriesKey && f.schoolId === s.schoolId) ?? null,
+  }));
+  const hit = (title: string, sourceName: string, organizer: string | null) =>
+    interests.some((w) => matches({ title, organizer, sourceName }, w));
+  const shownOpen = new Set(openOnce.map((p) => p.id));
+  const past = q
+    ? kept
+        .filter((p) => cats.includes(p.category) && !shownOpen.has(p.id) && matches(p, q))
+        .sort((a, b) => (b.postedAt ?? b.applyEnd ?? '').localeCompare(a.postedAt ?? a.applyEnd ?? ''))
+        .slice(0, 8)
+    : [];
   const horizon = addDays(today, 365);
   const months = new Map<string, Dashboard['months'][number]['items']>();
   const put = (date: string, item: Dashboard['months'][number]['items'][number]) => {
@@ -99,6 +131,20 @@ export async function dashboard(
     forecasts,
     prepareNow,
     open: openOnce,
+    summary: {
+      dueThisWeek: allOpen.filter((p) => p.applyEnd! <= addDays(today, 7)).length,
+      prepare: allF.filter((f) => f.late || (addDays(prepDate(f), -30) <= today && f.end >= today)).length,
+      openingSoon: allF.filter((f) => !f.late && f.start <= addDays(today, 30) && f.end >= today).length,
+      saved: saved.length,
+    },
+    saved,
+    savedKeys: new Set(saved.map((s) => savedKey(s.seriesKey, s.schoolId))),
+    interests,
+    interestHits: {
+      open: allOpen.filter((p) => hit(p.title, p.sourceName, p.organizer)),
+      forecasts: allF.filter((f) => hit(f.title, f.sourceName, null)),
+    },
+    past,
     months: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, items]) => ({ month, items })),
     counts: { postings: kept.length, series: forecasts.length, allSeries: allF.length, hidden: new Set(hidden.map((h) => h.p.seriesKey)).size },
   };

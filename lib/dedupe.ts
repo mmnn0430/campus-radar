@@ -6,6 +6,13 @@ import type { Posting } from './db.ts';
 /** Query parameters that name the post itself on boards whose links differ only in list context. */
 const POST_PARAMS: Record<string, string[]> = { 'wevity.com': ['ix'] };
 
+/**
+ * Parameters that only say where the list was when the link was read (page,
+ * search box). Boards repeat them in each post's link, so the same post read
+ * from page 1 today and page 2 next week would otherwise look like two posts.
+ */
+const LIST_CONTEXT = /^(?:page|pageindex|pageno|perpage|cpage|startpage|listno|searchtxt|searchdiv|searchtype|searchtext|searchword|searchkey|btin\.page|btin\.search_type|btin\.search_text|btin\.note_div|popupdeco)$/i;
+
 /** A key for the post a link points at, or null when the link cannot identify one. */
 export function postKey(url: string): string | null {
   let u: URL;
@@ -21,8 +28,8 @@ export function postKey(url: string): string | null {
     const v = named.map((k) => u.searchParams.get(k)).filter(Boolean);
     return v.length ? `${host}#${v.join('/')}` : null;
   }
-  u.hash = '';
-  return `${host}${u.pathname}?${[...u.searchParams].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('&')}`;
+  const params = [...u.searchParams].filter(([k]) => !LIST_CONTEXT.test(k)).sort(([a], [b]) => a.localeCompare(b));
+  return `${host}${u.pathname}?${params.map(([k, v]) => `${k}=${v}`).join('&')}`;
 }
 
 /**

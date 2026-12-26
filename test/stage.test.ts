@@ -86,3 +86,12 @@ test('boards that link every row to the list page are left alone', () => {
   const rows = Array.from({ length: 10 }, (_, i) => p(`공지 ${i}`, '2026-12-01', { url: 'https://school.example/list.do?page=1' }));
   assert.equal(dedupePostings(rows).length, 10);
 });
+
+test('the same post read from different pages of its board has one key', () => {
+  const a = 'https://www.knu.ac.kr/wbbs/wbbs/bbs/btin/viewBtin.action?bbs_cde=1&btin.bbs_cde=1&btin.doc_no=1339101&btin.appl_no=000000&btin.page=1&btin.search_type=&btin.search_text=&popupDeco=&btin.note_div=row&menu_idx=67';
+  const b = a.replace('btin.page=1', 'btin.page=3');
+  assert.equal(postKey(a), postKey(b));
+  assert.notEqual(postKey(a), postKey(a.replace('1339101', '1339102')));
+  const c = 'https://iac.knu.ac.kr/changup/Board?menuId=MENU_CHANGUP0051&mode=detl&nttId=NTT_0000012912&page=1&searchTxt=&searchDiv=';
+  assert.equal(postKey(c), postKey(c.replace('page=1', 'page=4')));
+});

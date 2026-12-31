@@ -102,7 +102,7 @@ test('a person’s own choices come first, then the admin’s, then the automati
   const { refine } = await import('../lib/refine.ts');
   const p = (title: string, seriesKey: string, category = 'contest' as const) => ({
     id: 0, sourceId: 1, sourceName: 's', schoolId: null, title, url: 'https://x', category, seriesKey,
-    postedAt: '2026-01-01', applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: false,
+    postedAt: '2026-01-01', applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: false, upcoming: false, homeUrl: null, prize: null,
   });
   const list = [
     p('공모전 준비 중이라면? 교정 서비스와 함께!', 'ad'),

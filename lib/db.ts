@@ -3,7 +3,7 @@
 import { createClient, type Client, type InStatement } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { postKey } from './dedupe.ts';
+import { isNamedPost, postKey } from './dedupe.ts';
 import type { Category } from './text.ts';
 export type SourceKind = 'rss' | 'html' | 'wevity';
 export type Source = {
@@ -41,6 +41,11 @@ export type Posting = {
   organizer: string | null;
   followUp: boolean;
   manual: boolean;
+  /** The list said applications have not opened yet when it was last read. */
+  upcoming: boolean;
+  /** The contest's own page and prize, read from the list site's notice (institution contests only). */
+  homeUrl: string | null;
+  prize: string | null;
 };
 
 const SCHEMA = `
@@ -135,6 +140,13 @@ create table if not exists interests (
   created_at text not null default (datetime('now')),
   primary key (owner, word)
 );
+-- Small facts about the data itself, like which version of the contest list keyed it.
+create table if not exists meta (
+  key text primary key,
+  value text not null
+);
+create index if not exists postings_url on postings(url);
+create index if not exists postings_apply_end on postings(apply_end);
 create index if not exists postings_series on postings(series_key);
 create index if not exists postings_school on postings(school_id);
 `;
@@ -151,16 +163,39 @@ function makeClient(url?: string) {
 /** Tables, plus columns added after the first release. */
 export async function init(c: Client) {
   await c.executeMultiple(SCHEMA);
-  const cols = (await c.execute('pragma table_info(sources)')).rows.map((r) => String(r.name));
-  // Boards that existed before personal boards were all shared.
-  if (!cols.includes('shared')) await c.execute('alter table sources add column shared integer not null default 1');
-  if (!cols.includes('backfill_page')) await c.execute('alter table sources add column backfill_page integer');
-  if (!cols.includes('history_done')) await c.execute('alter table sources add column history_done integer not null default 0');
+  const add = async (table: string, columns: Record<string, string>) => {
+    const have = (await c.execute(`pragma table_info(${table})`)).rows.map((r) => String(r.name));
+    for (const [name, type] of Object.entries(columns)) {
+      if (have.includes(name)) continue;
+      try {
+        await c.execute(`alter table ${table} add column ${name} ${type}`);
+      } catch (e) {
+        // Two instances starting at once: the other one added it first.
+        if (!/duplicate column/i.test((e as Error).message)) throw e;
+      }
+    }
+  };
+  await add('sources', {
+    // Boards that existed before personal boards were all shared.
+    shared: 'integer not null default 1',
+    backfill_page: 'integer',
+    history_done: 'integer not null default 0',
+  });
+  await add('postings', {
+    upcoming: 'integer not null default 0',
+    home_url: 'text',
+    prize: 'text',
+    // When the notice's own page was read for its application period.
+    detail_at: 'text',
+  });
 }
 /** The database, with tables created on first use. */
 export async function db(): Promise<Client> {
   client ??= makeClient();
-  ready ??= init(client);
+  ready ??= init(client).catch((e) => {
+    ready = null; // a passing failure must not break this instance for good
+    throw e;
+  });
   await ready;
   return client;
 }
@@ -208,6 +243,9 @@ const toPosting = (r: Row): Posting => ({
   organizer: (r.organizer as string) ?? null,
   followUp: !!r.follow_up,
   manual: !!r.manual,
+  upcoming: !!r.upcoming,
+  homeUrl: (r.home_url as string) ?? null,
+  prize: (r.prize as string) ?? null,
 });
 
 export async function listSources(): Promise<Source[]> {
@@ -312,14 +350,24 @@ export async function recordHistory(id: number, nextPage: number | null, done: b
 export async function setDepth(id: number, pages: number) {
   await q('update sources set pages = ?, history_done = 0 where id = ? and pages < ?', [pages, id, pages]);
 }
+/** What the last history read did, without counting as a check for new notices. */
+export async function recordStatus(id: number, status: string) {
+  await q('update sources set last_status = ? where id = ?', [status, id]);
+}
 export async function recordRun(id: number, status: string, count: number | null) {
   await q('update sources set last_run_at = ?, last_status = ?, last_count = ? where id = ?', [new Date().toISOString(), status, count, id]);
 }
 
-export type NewPosting = Omit<Posting, 'id'>;
+export type NewPosting = Omit<Posting, 'id' | 'upcoming' | 'homeUrl' | 'prize'> & { upcoming?: boolean };
 /** Inserts or refreshes postings in one batch; returns how many were new. */
-export async function upsertPostings(items: NewPosting[]) {
-  if (!items.length) return 0;
+export async function upsertPostings(all: NewPosting[]) {
+  if (!all.length) return 0;
+  // The same contest sits on several lists of one site (all, government,
+  // closed...). Where the link names the post, those lists share one row.
+  const named = all.filter((p) => p.sourceId !== null && isNamedPost(p.url));
+  const items = all.filter((p) => !named.includes(p));
+  let added = named.length ? await upsertNamed(named) : 0;
+  if (!items.length) return added;
   const sourceIds = [...new Set(items.map((p) => p.sourceId))];
   const known = new Map<string, number>();
   // Rows by link, to spot a notice whose title the board edited.
@@ -337,7 +385,6 @@ export async function upsertPostings(items: NewPosting[]) {
     linkUses.set(lk, (linkUses.get(lk) ?? 0) + 1);
   }
   const stmts: InStatement[] = [];
-  let added = 0;
   for (const p of items) {
     const key = `${p.sourceId}\u001f${linkKey(p.url)}\u001f${p.title}`;
     let id = known.get(key);
@@ -370,6 +417,135 @@ export async function upsertPostings(items: NewPosting[]) {
   await (await db()).batch(stmts, 'write');
   return added;
 }
+/** Rows for links that name one post: one row per post, whichever shared list it was read from. */
+async function upsertNamed(items: NewPosting[]) {
+  // Later items are the fresher read of the same post.
+  const byKey = new Map(items.map((p) => [postKey(p.url)!, p]));
+  const mine = [...new Set(items.map((p) => p.sourceId!))];
+  const rows = new Map<string, { id: number; title: string }>();
+  const urls = [...byKey.values()].map((p) => p.url);
+  for (let i = 0; i < urls.length; i += 200) {
+    const part = urls.slice(i, i + 200);
+    const marks = (n: number) => Array(n).fill('?').join(',');
+    // A row from someone's personal board stays theirs. The newest row wins, as it is the one shown.
+    for (const r of (await q(
+      `select p.id, p.url, p.title from postings p join sources s on s.id = p.source_id
+       where p.url in (${marks(part.length)}) and (s.shared = 1 or s.id in (${marks(mine.length)})) order by p.id`,
+      [...part, ...mine],
+    )).rows)
+      rows.set(postKey(String(r.url))!, { id: Number(r.id), title: String(r.title) });
+  }
+  const stmts: InStatement[] = [];
+  let added = 0;
+  for (const [key, p] of byKey) {
+    const old = rows.get(key);
+    if (!old) {
+      stmts.push({
+        sql: `insert into postings (source_id, source_name, school_id, title, url, category, series_key,
+                posted_at, apply_start, apply_end, organizer, follow_up, manual, upcoming) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [p.sourceId, p.sourceName, p.schoolId, p.title, p.url, p.category, p.seriesKey, p.postedAt, p.applyStart, p.applyEnd,
+          p.organizer, p.followUp ? 1 : 0, p.manual ? 1 : 0, p.upcoming ? 1 : 0],
+      });
+      added++;
+      continue;
+    }
+    if (old.title !== p.title)
+      stmts.push({ sql: 'insert into posting_changes (posting_id, old_title, new_title) values (?, ?, ?)', args: [old.id, old.title, p.title] });
+    stmts.push({
+      sql: `update postings set title = ?, category = ?, series_key = ?, posted_at = coalesce(?, posted_at), apply_start = coalesce(?, apply_start),
+              apply_end = coalesce(?, apply_end), organizer = coalesce(?, organizer), follow_up = ?, upcoming = ? where id = ?`,
+      args: [p.title, p.category, p.seriesKey, p.postedAt, p.applyStart, p.applyEnd, p.organizer, p.followUp ? 1 : 0, p.upcoming ? 1 : 0, old.id],
+    });
+  }
+  await (await db()).batch(stmts, 'write');
+  return added;
+}
+
+/** Notices whose own page has not been read for its application period yet. */
+export async function withoutPeriod(which: 'open' | 'repeating', today: string): Promise<Posting[]> {
+  const rows = await q(
+    `select * from postings where detail_at is null and url like 'https://www.wevity.com/%' and organizer is not null and
+       source_id in (select id from sources where shared = 1 and enabled = 1) and
+       ${which === 'open' ? 'apply_end >= ?' : `apply_end < ? and id in (${REPEATING})`}
+     order by apply_end ${which === 'open' ? 'asc' : 'desc'}`,
+    [today],
+  );
+  return rows.rows.map((r) => toPosting(r as Row));
+}
+/** Saves the application period a notice states. Nulls mean the page did not say; it is not asked again. */
+export async function recordPeriod(id: number, v: { applyStart: string | null; applyEnd: string | null; homeUrl: string | null; prize: string | null }) {
+  await q(
+    `update postings set apply_start = coalesce(?, apply_start), apply_end = coalesce(?, apply_end), home_url = ?, prize = ?, detail_at = ? where id = ?`,
+    [v.applyStart, v.applyEnd, v.homeUrl, v.prize, new Date().toISOString(), id],
+  );
+}
+
+const WHEN = 'coalesce(apply_start, posted_at, apply_end)';
+/** Notices whose first and last dates are at least nine months apart: the least a yearly forecast needs. */
+const REPEATING = `select p2.id from postings p2 join (
+    select ifnull(school_id, '') s, series_key k from postings where ${WHEN} is not null
+    group by 1, 2 having julianday(max(${WHEN})) - julianday(min(${WHEN})) >= 270
+  ) r on r.s = ifnull(p2.school_id, '') and r.k = p2.series_key`;
+const SHARED = '(source_id is null or source_id in (select id from sources where shared = 1))';
+const FOR_SCHOOL = '(school_id is null or school_id = ?)';
+
+/**
+ * What the pages are built from: calls still open, and notices seen in more
+ * than one year. The rest of the archive (most of it) only answers searches.
+ * `single` adds series that need just one row, like the listed contests.
+ */
+export async function listCurrent(schoolId: string | null, today: string, single = ''): Promise<Posting[]> {
+  return (await q(
+    `select * from postings where ${SHARED} and ${FOR_SCHOOL} and (apply_end >= ? or id in (${REPEATING}) or (? <> '' and series_key like ? || '%'))
+     order by ${WHEN} desc`,
+    [schoolId, today, single, single],
+  )).rows.map((r) => toPosting(r as Row));
+}
+/** How many notices everyone can see, for the "N건 중" line. */
+export async function countShared(schoolId: string | null) {
+  return Number((await q(`select count(*) n from (select distinct url, title from postings where ${SHARED} and ${FOR_SCHOOL})`, [schoolId])).rows[0].n);
+}
+/** Past and present notices containing every word, newest first. */
+export async function searchShared(schoolId: string | null, words: string[], limit = 60): Promise<Posting[]> {
+  if (!words.length) return [];
+  const like = words.map((w) => `%${w.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+  return (await q(
+    `select * from postings where ${SHARED} and ${FOR_SCHOOL}
+       and ${words.map(() => `(title || ' ' || ifnull(organizer, '') || ' ' || source_name) like ? escape '\\'`).join(' and ')}
+     order by coalesce(posted_at, apply_end, apply_start) desc limit ${limit}`,
+    [schoolId, ...like],
+  )).rows.map((r) => toPosting(r as Row));
+}
+
+export async function getMeta(key: string) {
+  const r = (await q('select value from meta where key = ?', [key])).rows[0];
+  return r ? String(r.value) : null;
+}
+export async function setMeta(key: string, value: string) {
+  await q('insert into meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value', [key, value]);
+}
+/**
+ * Works out the key of every external notice again, and moves what people
+ * saved or hid along with it, after the list of contests changed.
+ */
+export async function rekey(keyOf: (title: string) => string, movedKey: (oldKey: string) => string | null) {
+  const stmts: InStatement[] = [];
+  for (const r of (await q('select id, title, series_key from postings where school_id is null')).rows) {
+    const k = keyOf(String(r.title));
+    if (k !== r.series_key) stmts.push({ sql: 'update postings set series_key = ? where id = ?', args: [k, Number(r.id)] });
+  }
+  for (const [table, where] of [['saved', " and school_id = ''"], ['posting_marks', '']] as const)
+    for (const r of (await q(`select distinct series_key from ${table} where 1 = 1${where}`)).rows) {
+      const old = String(r.series_key);
+      const k = movedKey(old);
+      if (!k || k === old) continue;
+      stmts.push({ sql: `update or ignore ${table} set series_key = ? where series_key = ?${where}`, args: [k, old] });
+      stmts.push({ sql: `delete from ${table} where series_key = ?${where}`, args: [old] });
+    }
+  if (stmts.length) await (await db()).batch(stmts, 'write');
+  return stmts.length;
+}
+
 export async function listPostings(filter: { schoolId?: string | null; seriesKey?: string; owner?: string | null } = {}): Promise<Posting[]> {
   // Postings from personal boards show only to the people who connected them.
   const where: string[] = [
@@ -397,6 +573,10 @@ export async function listOwnPostings(owner: string, schoolId: string | null): P
      where o.owner = ? and s.shared = 0 and (p.school_id is null or p.school_id = ?)`,
     [owner, schoolId],
   )).rows.map((r) => toPosting(r as Row));
+}
+/** Notices an admin typed in, newest first. */
+export async function listManual(limit: number): Promise<Posting[]> {
+  return (await q(`select * from postings where manual = 1 order by ${WHEN} desc limit ?`, [limit])).rows.map((r) => toPosting(r as Row));
 }
 export async function deletePosting(id: number) {
   await q('delete from postings where id = ? and manual = 1', [id]);

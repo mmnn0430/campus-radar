@@ -54,6 +54,6 @@ test('a run that runs out of time saves its place', async () => {
   const s = (await getSource(id))!;
   assert.equal(s.historyDone, false);
   const next = board(40);
-  await collectSource(s, next.fetcher, Date.now() + 9000);
+  await collectSource(s, next.fetcher, Date.now() + 11_000);
   assert.ok(next.asked.includes(s.backfillPage!), `resumed at ${s.backfillPage}: ${next.asked}`);
 });

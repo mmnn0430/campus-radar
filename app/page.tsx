@@ -4,12 +4,13 @@ import { schoolName } from '@/lib/schools.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { currentSchool, dashboard, parseCats } from '@/lib/view.ts';
 import { followWord, unfollowWord } from './actions.ts';
-import { Chip, Flash, OpenTable, PrepRow, Radar, rowId, ymd } from './ui.tsx';
+import { Chip, Flash, NextLines, OpenTable, PrepRow, Radar, rowId, ymd } from './ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
 const OPEN_SHOWN = 15;
 const HITS_SHOWN = 5;
+const ORG_SHOWN = 5;
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -20,6 +21,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const d = await dashboard(school, cats, { owner: await myId(), q });
   const later = d.forecasts.filter((f) => !d.prepareNow.includes(f)).slice(0, 10);
   const allOpen = sp.open === 'all';
+  const org = d.institutions;
   const params = (extra: Record<string, string>) => {
     const u = new URLSearchParams({ ...(one ? { cat: one } : {}), ...(q ? { q } : {}), ...extra });
     const s = u.toString();
@@ -107,6 +109,21 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
                 </ul>
               </>
             )}
+          </section>
+        )}
+
+        {!q && (!one || one === 'contest') && (
+          <section className="block" id="org">
+            <h2>국가기관·협회 대회</h2>
+            <p className="sub">정부 부처, 공공기관, 전국 단위 협회가 여는 대회예요. 가장 먼저 모으고, 공고마다 접수 기간을 따로 확인해요.</p>
+            {org.open.length > 0 && <OpenTable items={org.open.slice(0, ORG_SHOWN)} today={d.today} back={back} saved={d.savedKeys} org />}
+            {org.forecasts.length > 0 && (
+              <>
+                <h3>다음에 열릴 대회</h3>
+                <NextLines items={org.forecasts.slice(0, ORG_SHOWN)} />
+              </>
+            )}
+            <p className="more"><Link href="/majors">대표 대회 일정표와 접수 중인 기관·협회 대회 {org.open.length}건 보기</Link></p>
           </section>
         )}
 

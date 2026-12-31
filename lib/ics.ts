@@ -49,7 +49,7 @@ export function buildIcs(forecasts: Forecast[], open: Posting[], leadDays: numbe
         f.start,
         f.end,
         `[예상·${CATEGORIES[f.category]}] ${f.title}`,
-        `${f.basis === 'posted' ? '공고' : '마감'} 예상 기간 (${f.note}).\n` +
+        `${f.basis === 'deadline' ? '마감' : f.opens ? '접수 시작' : '공고'} 예상 기간 (${f.note}).\n` +
           (f.deadline ? `마감 예상: ${f.deadline}\n` : '') +
           `과거: ${f.history.map((h) => h.date).join(', ')}\n실제 일정은 원문 공고에서 확인하세요.`,
         f.history[0]?.url ?? null,

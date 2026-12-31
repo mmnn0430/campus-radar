@@ -1,9 +1,14 @@
 // Fetches each enabled source politely (one request at a time, a pause
 // between pages) and stores what it finds.
-import { isHostBlocked, listSources, recordHistory, recordRun, upsertPostings, type NewPosting, type Source } from './db.ts';
+import {
+  isHostBlocked, listSources, recordHistory, recordPeriod, recordRun, recordStatus, upsertPostings, withoutPeriod, type NewPosting, type Source,
+} from './db.ts';
+import { keyFor, majorByKey } from './majors.ts';
+import { isInstitutionContest } from './orgs.ts';
 import { automationBlocked, checkRobots, MIN_RUN_GAP_MS, REQUEST_GAP_MS, USER_AGENT } from './policy.ts';
-import { parseBoard, parseRss, parseWevity, type Item } from './parse.ts';
-import { addDays, classify, isFollowUp, seriesKey, todayKst } from './text.ts';
+import { parseBoard, parseRss, parseWevity, parseWevityPeriod, type Item, type Period } from './parse.ts';
+import { priorityOf } from './setup.ts';
+import { addDays, classify, isFollowUp, todayKst } from './text.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -53,13 +58,14 @@ export function toPostings(source: Source, items: Item[]): NewPosting[] {
     url: it.url,
     // Wevity's section is contests; activities that slip in are reclassified.
     category: classify(it.title, source.category),
-    seriesKey: seriesKey(it.title),
+    seriesKey: keyFor(it.title, source.schoolId),
     postedAt: it.postedAt,
     applyStart: it.applyStart ?? null,
     applyEnd: it.applyEnd ?? null,
     organizer: it.organizer ?? null,
     followUp: isFollowUp(it.title),
     manual: false,
+    upcoming: it.upcoming ?? false,
   }));
 }
 
@@ -81,12 +87,29 @@ export const HISTORY_YEARS = 4;
 /** Most pages one call reads, so a run fits in a serverless time limit. */
 export const PAGES_PER_CALL = 25;
 
+/** A list of calls still open. It has no past to read back; every run reads all of it. */
+const isOpenList = (s: Pick<Source, 'kind' | 'url'>) => s.kind === 'wevity' && !/[?&]mode=end\b/.test(s.url);
+
+/** Waits so that requests to one host stay apart, also from one source to the next. */
+const lastAsked = new Map<string, number>();
+async function pace(url: string) {
+  const host = new URL(url).hostname;
+  const wait = (lastAsked.get(host) ?? 0) + REQUEST_GAP_MS - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastAsked.set(host, Date.now());
+}
+const hasRoom = (deadline: number) => Date.now() + REQUEST_GAP_MS + 3000 < deadline;
+
+type Result = { ok: boolean; found: number; added: number; status: string };
+
 /**
- * Reads the first few pages, then, until the board's past has been read once,
- * continues deeper from where the last run stopped. Past pages are read once,
- * not every day.
+ * Reads the first few pages (`recent`), then, until the board's past has been
+ * read once, continues deeper from where the last run stopped (`history`).
+ * Past pages are read once, not every day.
  */
-export async function collectSource(source: Source, fetcher = fetchText, deadline = Date.now() + 40_000) {
+export async function collectSource(
+  source: Source, fetcher = fetchText, deadline = Date.now() + 40_000, { recent = true, history = true } = {},
+): Promise<Result> {
   const today = todayKst();
   const cutoff = addDays(today, -365 * HISTORY_YEARS);
   const items: Item[] = [];
@@ -94,16 +117,18 @@ export async function collectSource(source: Source, fetcher = fetchText, deadlin
   const readPage = async (page: number) => {
     const url = pageUrl(source, page);
     if (!url) return null;
-    if (read > 0) await sleep(REQUEST_GAP_MS);
+    await pace(url);
     read++;
     return parseFor(source, await fetcher(url), url, today);
   };
-  const room = () => read < PAGES_PER_CALL && Date.now() + REQUEST_GAP_MS + 3000 < deadline;
+  const room = () => read < PAGES_PER_CALL && hasRoom(deadline);
+  const openList = isOpenList(source);
+  const top = Math.max(1, openList ? source.pages : Math.min(source.pages, RECENT_PAGES));
+  let past = '';
   try {
     const no = await refusal(source, fetcher);
     if (no) throw new Error(no);
-    const recent = Math.min(Math.max(1, source.pages), RECENT_PAGES);
-    for (let page = 1; page <= recent; page++) {
+    for (let page = 1; recent && page <= top; page++) {
       if (page > 1 && !room()) break;
       const got = await readPage(page);
       if (!got?.length) {
@@ -111,49 +136,130 @@ export async function collectSource(source: Source, fetcher = fetchText, deadlin
         break;
       }
       items.push(...got);
+      // An open list goes on into closed calls; those are the closed list's job.
+      if (openList && got.every((it) => it.applyEnd && it.applyEnd < today)) break;
     }
-    let history = '';
-    if (!source.historyDone) {
-      let page = Math.max(source.backfillPage ?? recent + 1, recent + 1);
+    if (openList) {
+      if (!source.historyDone) await recordHistory(source.id, null, true);
+    } else if (history && !source.historyDone) {
+      let page = Math.max(source.backfillPage ?? top + 1, top + 1);
       let done = page > source.pages || !pageUrl(source, page);
+      let empty = 0;
+      let oldest = '';
       while (!done && room()) {
         const got = await readPage(page);
         const dates = (got ?? []).map((it) => it.postedAt ?? it.applyEnd).filter(Boolean) as string[];
         if (got?.length) items.push(...got);
+        for (const d of dates) if (!oldest || d < oldest) oldest = d;
         page++;
-        done = !got?.length || page > source.pages || (dates.length > 0 && dates.every((d) => d < cutoff));
+        empty = got?.length ? 0 : empty + 1;
+        // One blank page can be a hiccup on a list hundreds of pages long.
+        const ended = empty >= (source.kind === 'wevity' ? 2 : 1);
+        done = ended || page > source.pages || (dates.length > 0 && dates.every((d) => d < cutoff));
       }
-      await recordHistory(source.id, done ? null : page, done);
-      history = done ? ', 지난 기록 다 읽음' : `, 지난 기록 ${page - 1}쪽까지 읽음`;
+      await recordHistory(source.id, done ? null : page - empty, done);
+      const back = oldest ? ` (${oldest.slice(0, 7).replace('-', '.')}까지)` : '';
+      past = done ? `지난 기록 다 읽음${back}` : `지난 기록 ${page - 1}쪽까지 읽음${back}`;
     }
     const added = await upsertPostings(toPostings(source, items));
-    const status = `성공: ${items.length}건 확인, 새 글 ${added}건${history}`;
-    await recordRun(source.id, status, items.length);
-    return { ok: true as const, found: items.length, added, status };
+    const status = `성공: ${items.length}건 확인, 새 글 ${added}건${past && ', ' + past}`;
+    if (recent) await recordRun(source.id, status, items.length);
+    else await recordStatus(source.id, status);
+    return { ok: true, found: items.length, added, status };
   } catch (e) {
     const status = `실패: ${(e as Error).message}`;
-    await recordRun(source.id, status, null);
-    return { ok: false as const, found: 0, added: 0, status };
+    if (recent) await recordRun(source.id, status, null);
+    else await recordStatus(source.id, status);
+    return { ok: false, found: 0, added: 0, status };
+  }
+}
+
+/** Most notices one step opens for their application period. */
+const PERIODS_PER_STEP = 12;
+
+/**
+ * Opens the notices of institution contests, one by one, for the application
+ * period the lists leave out: lists only say how many days are left. Only the
+ * dates, the prize and the contest's own address are kept.
+ */
+export async function collectPeriods(which: 'open' | 'repeating', fetcher = fetchText, deadline = Date.now() + 40_000): Promise<Result | null> {
+  const wanted = (await withoutPeriod(which, todayKst()))
+    .filter((p) => !p.followUp && (majorByKey(p.seriesKey) || isInstitutionContest(p)))
+    .slice(0, PERIODS_PER_STEP);
+  if (!wanted.length || !hasRoom(deadline)) return null;
+  let found = 0;
+  let read = 0;
+  let odd = 0;
+  try {
+    const host = new URL(wanted[0].url).hostname;
+    const excluded = automationBlocked(host) ?? (await isHostBlocked(host));
+    if (excluded) return null;
+    for (const p of wanted) {
+      if (!hasRoom(deadline)) break;
+      const robots = await checkRobots(p.url, fetcher);
+      if (!robots.ok) throw new Error(robots.reason);
+      await pace(p.url);
+      let v: Period | null = null;
+      let gone = false;
+      try {
+        v = parseWevityPeriod(await fetcher(p.url));
+      } catch (e) {
+        gone = /HTTP 4(?:04|10)/.test((e as Error).message);
+        if (!gone) throw e;
+      }
+      if (!v && !gone) {
+        // Not the page we know. Leave it for later, and stop if it is not just this one.
+        if (++odd >= 3) throw new Error('공고 형식을 알아볼 수 없습니다');
+        continue;
+      }
+      await recordPeriod(p.id, v ?? { applyStart: null, applyEnd: null, homeUrl: null, prize: null });
+      read++;
+      if (v?.applyStart) found++;
+    }
+    return { ok: true, found: read, added: 0, status: `성공: ${read}건 중 ${found}건의 접수 기간 확인` };
+  } catch (e) {
+    return { ok: false, found: read, added: 0, status: `실패: ${(e as Error).message}` };
   }
 }
 
 /**
- * Collects every enabled source, oldest-checked first, within a time budget
- * (serverless functions have a time limit; what is left waits for the next run).
- * Scheduled runs skip sources checked in the last 6 hours, unless their
- * past pages are still being read.
+ * One round of collecting within a time budget (serverless functions have a
+ * time limit; what is left waits for the next call):
+ *  1. new notices of every source not checked in the last hours, institution lists first;
+ *  2. application periods of institution contests that are open now;
+ *  3. past pages: short boards, then institution lists;
+ *  4. application periods of institution contests that come back every year;
+ *  5. past pages of everything else.
  */
-export async function collectAll({ scheduled = false, budgetMs = Infinity } = {}) {
+export async function collectAll({ scheduled = false, budgetMs = Infinity, fetcher = fetchText } = {}) {
   const deadline = Date.now() + budgetMs;
-  const results = [];
-  const sources = (await listSources())
-    .filter((s) => s.enabled)
-    .sort((a, b) => (a.lastRunAt ?? '').localeCompare(b.lastRunAt ?? ''));
-  for (const s of sources) {
-    // Boards still filling in their past keep going on every run; the rest wait 6 hours.
-    if (scheduled && s.historyDone && s.lastRunAt && Date.now() - Date.parse(s.lastRunAt) < MIN_RUN_GAP_MS) continue;
-    if (Date.now() > deadline - 5000) break;
-    results.push({ source: s.name, ...(await collectSource(s, fetchText, Math.min(deadline, Date.now() + 40_000))) });
+  const slice = () => Math.min(deadline, Date.now() + 40_000);
+  const results: (Result & { source: string })[] = [];
+  const sources = (await listSources()).filter((s) => s.enabled);
+  const gap = scheduled ? MIN_RUN_GAP_MS : 10 * 60_000;
+  const due = sources
+    .filter((s) => !s.lastRunAt || Date.now() - Date.parse(s.lastRunAt) >= gap)
+    .sort((a, b) => priorityOf(b.url) - priorityOf(a.url) || (a.lastRunAt ?? '').localeCompare(b.lastRunAt ?? ''));
+  for (const s of due) {
+    if (!hasRoom(deadline)) return results;
+    results.push({ source: s.name, ...(await collectSource(s, fetcher, slice(), { history: false })) });
   }
+  const periods = async (which: 'open' | 'repeating') => {
+    const r = await collectPeriods(which, fetcher, slice());
+    if (r) results.push({ source: which === 'open' ? '접수 중 대회 접수 기간' : '해마다 여는 대회 접수 기간', ...r });
+  };
+  const history = async (list: Source[]) => {
+    for (const s of list) {
+      if (!hasRoom(deadline)) return;
+      results.push({ source: s.name, ...(await collectSource(s, fetcher, slice(), { recent: false })) });
+    }
+  };
+  // Read the list again: a source checked just now may have changed.
+  const behind = (await listSources()).filter((s) => s.enabled && !s.historyDone && !isOpenList(s));
+  const short = (s: Source) => s.pages <= 40;
+  await periods('open');
+  await history(behind.filter((s) => short(s) || priorityOf(s.url) > 0).sort((a, b) => Number(short(b)) - Number(short(a))));
+  await periods('repeating');
+  await history(behind.filter((s) => !short(s) && priorityOf(s.url) === 0));
   return results;
 }

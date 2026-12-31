@@ -1,0 +1,243 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as db from '../lib/db.ts';
+import { collectAll, collectPeriods, collectSource } from '../lib/collect.ts';
+import { forecastSeries } from '../lib/forecast.ts';
+import { confirmedCalls, keyFor, majorKey, majorOf, MAJORS } from '../lib/majors.ts';
+import { isInstitutionContest, orgKind } from '../lib/orgs.ts';
+import { parseWevity, parseWevityPeriod } from '../lib/parse.ts';
+import { applyMajors } from '../lib/setup.ts';
+import { addDays, todayKst, validIso } from '../lib/text.ts';
+
+const fx = (n: string) => readFileSync(new URL('./fixtures/' + n, import.meta.url), 'utf8');
+
+test('organizers: who runs a contest is told from the name', () => {
+  const cases: [string | null, string | null][] = [
+    ['병무청', 'national'], ['문화체육관광부, 한국콘텐츠진흥원', 'national'], ['국립어린이청소년도서관', 'national'], ['해군', 'national'],
+    ['한국은행', 'public'], ['한국수자원공사', 'public'], ['KOICA (한국국제협력단)', 'public'], ['서민금융진흥원', 'public'], ['한국디자인진흥원', 'public'],
+    ['농업협동조합중앙회', 'assoc'], ['(사)한국건축가협회', 'assoc'], ['한국대학교육협의회', 'assoc'], ['대한건설단체총연합회', 'assoc'],
+    ['영천시', 'local'], ['부천시청년청소년과', 'local'], ['충청북도교육청', 'local'], ['대전과학산업진흥원', 'local'], ['(재)대구전통시장진흥재단', 'local'], ['성남문화재단', 'local'], ['인천광역시', 'local'],
+    ['국립창원대학교 DRIVE 부트캠프사업단', 'univ'], ['서울대학교', 'univ'],
+    ['디아트원(TheArtOne)', null], ['코리안챔버오케스트라', null], ['삼성전자', null], ['아름다운재단', null], [null, null],
+  ];
+  for (const [name, kind] of cases) assert.equal(orgKind(name), kind, String(name));
+});
+
+test('institution contests: supporters, local government and school notices are left out', () => {
+  const c = (title: string, organizer: string, schoolId: string | null = null) => isInstitutionContest({ title, organizer, schoolId });
+  assert.ok(c('2026 건전한 낚시문화 콘텐츠 공모전', '해양수산부'));
+  assert.ok(!c('2027년 병무청 제19기 청춘예찬기자단 모집', '병무청'));
+  assert.ok(!c('부여군 청년정책 아이디어 공모전', '부여군'));
+  assert.ok(!c('통화정책 경시대회 참가 안내', '한국은행', 'knu'));
+});
+
+test('listed contests: every record is dated, linked and matches its own contest', () => {
+  assert.equal(new Set(MAJORS.map((m) => m.id)).size, MAJORS.length);
+  for (const m of MAJORS) {
+    assert.equal(majorOf(m.name), m, m.name);
+    for (const c of m.past) {
+      assert.equal(majorOf(c.title), m, c.title);
+      assert.ok(validIso(c.end) && (!c.start || (validIso(c.start) && c.start <= c.end)), c.title);
+      assert.match(c.url, /^https:\/\//);
+    }
+  }
+  // Renamed over the years, still one contest.
+  assert.equal(keyFor('2024년 통계데이터 활용대회', null), keyFor('[국가데이터처] 2026년 국가데이터 활용대회 참가 모집', null));
+  assert.equal(majorOf('2025 공개SW 개발자대회')?.id, 'oss');
+  // Look-alikes.
+  assert.equal(majorOf('2026 KB 금융공모전'), null);
+  assert.equal(majorOf('2026 D2B 디자인페어 참여기업 모집'), null);
+  assert.equal(majorOf('2025 통계데이터 인공지능 활용대회'), null);
+  assert.equal(keyFor('통화정책 경시대회 교내 설명회', 'knu').startsWith('major:'), false);
+});
+
+test('confirmed dates alone forecast the next call, and only where they support one', () => {
+  const { forecasts, skipped } = forecastSeries(confirmedCalls(), '2026-12-31');
+  const f = (id: string) => forecasts.find((x) => x.seriesKey === 'major:' + id);
+  const bok = f('bok-policy')!;
+  assert.equal(bok.title, '2027 통화정책 경시대회');
+  assert.equal(bok.basis, 'posted');
+  assert.ok(bok.opens);
+  assert.equal(bok.start, '2027-05-19');
+  assert.equal(bok.end, '2027-05-29');
+  // Only deadlines are known: the forecast is about the deadline and says so.
+  assert.equal(f('ftc-moot')!.basis, 'deadline');
+  // Moved from May to November: no guess.
+  assert.equal(f('kosac'), undefined);
+  assert.ok(skipped.some((s) => s.seriesKey === 'major:kosac'));
+  // One year of dates, or none: no guess.
+  for (const id of ['oss', 'kosis', 'archi-award', 'open-data']) assert.equal(f(id), undefined, id);
+});
+
+test('a call known only by its deadline moves the forecast on to the next year', () => {
+  const calls = confirmedCalls().filter((p) => p.seriesKey === 'major:bok-policy');
+  const open = { ...calls[0], id: 1, title: '2027 통화정책 경시대회', applyStart: null, applyEnd: '2027-05-26' };
+  assert.equal(forecastSeries(calls, '2027-05-20').forecasts[0].start, '2027-05-19');
+  assert.equal(forecastSeries([...calls, open], '2027-05-20').forecasts[0].start, '2028-05-19');
+});
+
+test('wevity: calls that have not opened yet, and the application period on the notice', () => {
+  const items = parseWevity(fx('wevity-list.html'), '2026-12-16');
+  assert.deepEqual(items.map((i) => i.upcoming), [false, false, true, false]);
+  assert.deepEqual(parseWevityPeriod(fx('wevity-detail.html')), {
+    applyStart: '2027-02-22', applyEnd: '2027-02-26',
+    homeUrl: 'https://www.nonghyup.com/introduce/research/researchPaperCompetition.do', prize: '3천만원~1천만원',
+  });
+  assert.equal(parseWevityPeriod('<p>점검 중</p>'), null);
+  assert.equal(parseWevityPeriod('<ul class="cd-info-list"><li><span class="tit">홈페이지</span><a href="javascript:alert(1)">x</a></li></ul>')!.homeUrl, null);
+});
+
+const list = (over: object = {}) => ({
+  name: '목록', kind: 'wevity' as const, url: 'https://www.wevity.com/?c=find&s=1&gub=3&cidx=6', category: 'contest' as const, schoolId: null, pageParam: 'gp', pages: 12, ...over,
+});
+const row = (sourceId: number | null, ix: number, title: string, over: Partial<db.NewPosting> = {}): db.NewPosting => ({
+  sourceId, sourceName: '목록', schoolId: null, title, url: `https://www.wevity.com/?c=find&s=1&gub=1&gbn=view&ix=${ix}`, category: 'contest',
+  seriesKey: keyFor(title, null), postedAt: null, applyStart: null, applyEnd: null, organizer: null, followUp: false, manual: false, ...over,
+});
+
+test('one contest on two lists is one row; a personal board keeps its own', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  const b = await db.addSource(list({ url: 'https://www.wevity.com/?c=find&s=1&gub=1&gbn=list' }));
+  assert.equal(await db.upsertPostings([row(a, 1, '바다 사진 공모전', { applyEnd: '2027-01-10', upcoming: true })]), 1);
+  assert.equal(await db.upsertPostings([row(b, 1, '바다 사진 공모전 (연장)', { applyEnd: '2027-01-20' }), row(b, 2, '숲 영상 공모전')]), 1);
+  const all = await db.listPostings();
+  assert.equal(all.length, 2);
+  const sea = all.find((p) => p.url.endsWith('ix=1'))!;
+  assert.deepEqual([sea.title, sea.applyEnd, sea.upcoming], ['바다 사진 공모전 (연장)', '2027-01-20', false]);
+
+  const mine = await db.addPersonalSource('me', list({ url: 'https://www.wevity.com/?c=find&s=1&gub=2' }));
+  await db.upsertPostings([row(mine.id, 9, '나만 보는 공모전')]);
+  await db.upsertPostings([row(a, 9, '나만 보는 공모전')]);
+  assert.ok((await db.listPostings()).some((p) => p.url.endsWith('ix=9')), 'the shared list has its own row');
+});
+
+test('pages load open calls, yearly notices and listed contests; the rest answers searches', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  await db.upsertPostings([
+    row(a, 1, '2027 접수 중 공모전', { applyEnd: '2027-01-10' }),
+    row(a, 2, '제3회 해마다 공모전', { applyEnd: '2025-06-01' }), row(a, 3, '제4회 해마다 공모전', { applyEnd: '2026-06-03' }),
+    row(a, 4, '한 번뿐인 100% 사진전 공모', { applyEnd: '2026-02-01', organizer: '산림청' }),
+    row(a, 5, '2026 오픈소스 개발자대회', { applyEnd: '2026-07-17' }),
+  ]);
+  const ix = (ps: db.Posting[]) => ps.map((p) => Number(p.url.match(/ix=(\d+)/)![1])).sort();
+  assert.deepEqual(ix(await db.listCurrent(null, '2026-12-31', 'major:')), [1, 2, 3, 5]);
+  assert.equal(await db.countShared(null), 5);
+  assert.deepEqual(ix(await db.searchShared(null, ['산림청', '사진'])), [4]);
+  assert.deepEqual(ix(await db.searchShared(null, ['100%'])), [4]);
+  assert.deepEqual(ix(await db.searchShared(null, ['%'])), [4], '% is a letter here, not a wildcard');
+});
+
+test('when the contest list changes, stored notices and what people saved move along', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  await db.upsertPostings([{ ...row(a, 1, '2026 통화정책 경시대회 참가 안내'), seriesKey: '통화정책 경시대회 참가' }]);
+  await db.save('me', { seriesKey: '통화정책 경시대회 참가', schoolId: null, title: '2026 통화정책 경시대회', url: 'https://x' });
+  await db.save('me', { seriesKey: '바다 사진 공모전', schoolId: null, title: '바다 사진 공모전', url: 'https://x' });
+  await db.setMark('me', '금융감독원 금융공모전', 'hide');
+  await applyMajors();
+  assert.equal((await db.listPostings())[0].seriesKey, 'major:bok-policy');
+  assert.deepEqual((await db.savedFor('me')).map((s) => s.seriesKey).sort(), ['major:bok-policy', '바다 사진 공모전']);
+  assert.deepEqual([...(await db.marksFor('me')).keys()], ['major:fss-contest']);
+});
+
+/** A fake Wevity: page n of each list, and a notice page per contest. */
+function site(pages: (list: string, page: number) => { ix: number; title: string; org: string; end: string; future?: boolean }[]) {
+  const asked: string[] = [];
+  const today = todayKst();
+  const days = (iso: string) => Math.round((Date.parse(iso) - Date.parse(today)) / 86_400_000);
+  const fetcher = async (url: string) => {
+    if (url.endsWith('/robots.txt')) return 'User-agent: *\nAllow:/';
+    const u = new URL(url);
+    if (u.searchParams.get('gbn') === 'view') {
+      asked.push('공고 ' + u.searchParams.get('ix'));
+      return fx('wevity-detail.html');
+    }
+    const name = `${u.searchParams.get('cidx') ?? '전체'}${u.searchParams.get('mode') === 'end' ? ' 마감' : ''}`;
+    const page = Number(u.searchParams.get('gp') ?? 1);
+    asked.push(`${name} ${page}`);
+    return `<ul class="list">${pages(name, page).map((r) => {
+      const n = days(r.end);
+      return `<li><div class="tit"><a href="?gbn=view&ix=${r.ix}">${r.title}</a></div><div class="organ">${r.org}</div><div class="day">D${n >= 0 ? '-' : '+'}${Math.abs(n)}<span class="dday ${n < 0 ? 'end' : r.future ? 'future' : 'ing'}">x</span></div></li>`;
+    }).join('')}</ul>`;
+  };
+  return { fetcher, asked };
+}
+
+test('an open list is read until its calls are over, every time', async () => {
+  await db.resetDb();
+  const today = todayKst();
+  const id = await db.addSource(list());
+  const s = site((_, page) => [{ ix: page, title: `${page}번째 공모전`, org: '산림청', end: addDays(today, page < 3 ? 10 : -10) }]);
+  const r = await collectSource((await db.getSource(id))!, s.fetcher);
+  assert.ok(r.ok, r.status);
+  assert.deepEqual(s.asked, ['6 1', '6 2', '6 3']);
+  assert.equal((await db.getSource(id))!.historyDone, true);
+});
+
+test('one round reads institution lists first, then open periods, then their past', async () => {
+  await db.resetDb();
+  const today = todayKst();
+  await db.addSource(list({ name: '전체', url: 'https://www.wevity.com/?c=find&s=1&gub=1&gbn=list' }));
+  await db.addSource(list({ name: '정부 마감', url: 'https://www.wevity.com/?c=find&s=1&gub=3&cidx=6&mode=end', pages: 1500 }));
+  await db.addSource(list({ name: '정부' }));
+  const s = site((name, page) => name.endsWith('마감')
+    ? page <= 5 ? [{ ix: 100 + page, title: `지난 공모전 ${'가나다라마'[page - 1]}`, org: '산림청', end: addDays(today, -30 * page) }] : []
+    : page === 1 ? [
+      { ix: 1, title: '산림 영상 공모전', org: '산림청', end: addDays(today, 20) },
+      { ix: 2, title: '우리 군 사진 공모전', org: '부여군', end: addDays(today, 5) },
+    ] : [{ ix: 50, title: '끝난 공모전', org: '산림청', end: addDays(today, -3) }]);
+  const results = await collectAll({ scheduled: true, budgetMs: 60_000, fetcher: s.fetcher });
+  assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+  const at = (x: string) => s.asked.indexOf(x);
+  assert.ok(at('6 1') < at('전체 1') && at('6 마감 1') < at('전체 1'), s.asked.join(', '));
+  assert.ok(at('전체 1') < at('공고 1') && at('공고 1') < at('6 마감 4'), s.asked.join(', '));
+  assert.equal(at('공고 2'), -1, 'a county contest is not opened');
+  assert.deepEqual(s.asked.filter((x) => x.startsWith('6 마감')), ['6 마감 1', '6 마감 2', '6 마감 3', '6 마감 4', '6 마감 5', '6 마감 6', '6 마감 7']);
+  const p = (await db.listPostings()).find((x) => x.url.endsWith('ix=1'))!;
+  assert.deepEqual([p.applyStart, p.prize], ['2027-02-22', '3천만원~1천만원']);
+
+  // Nothing is due and nothing is left to read: the job can stop calling.
+  const again = site(() => []);
+  assert.deepEqual(await collectAll({ scheduled: true, budgetMs: 60_000, fetcher: again.fetcher }), []);
+  assert.deepEqual(again.asked, []);
+});
+
+test('an unknown notice page is left for later instead of being marked as read', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  await db.upsertPostings([row(a, 1, '산림 영상 공모전', { applyEnd: addDays(todayKst(), 9), organizer: '산림청' })]);
+  const r = await collectPeriods('open', async (u) => (u.endsWith('robots.txt') ? '' : '<p>점검 중</p>'));
+  assert.equal(r!.found, 0);
+  assert.equal((await db.withoutPeriod('open', todayKst())).length, 1);
+});
+
+test('keys never collide with ordinary series', () => {
+  for (const m of MAJORS) assert.match(majorKey(m), /^major:[a-z0-9-]+$/);
+});
+
+test('contests about advertising are not taken for ads', async () => {
+  const { noiseReason } = await import('../lib/relevance.ts');
+  for (const t of ['2026 대한민국 대학생 광고대회(KOSAC)', '제8회 대학생 광고 공모전', '공익광고제 출품작 모집', '대학생 광고 아이디어 챌린지']) assert.equal(noiseReason(t, 'contest'), null, t);
+  for (const t of ['광고 문의 받습니다', '포토샵 수강생 모집 광고']) assert.equal(noiseReason(t, 'contest'), '광고·홍보', t);
+});
+
+test('a database from before this version gets the new columns, also when two instances start at once', async () => {
+  const { createClient } = await import('@libsql/client');
+  const { mkdtempSync } = await import('node:fs');
+  const file = 'file:' + mkdtempSync('/tmp/cr-') + '/old.db';
+  const old = createClient({ url: file });
+  await old.executeMultiple(`create table sources (id integer primary key, name text not null, kind text not null, url text not null, category text not null, school_id text,
+      page_param text, pages integer not null default 1, enabled integer not null default 1, last_run_at text, last_status text, last_count integer, unique (url, school_id));
+    create table postings (id integer primary key, source_id integer, source_name text not null, school_id text, title text not null, url text not null, category text not null,
+      series_key text not null, posted_at text, apply_start text, apply_end text, organizer text, follow_up integer not null default 0, manual integer not null default 0,
+      created_at text not null default (datetime('now')), unique (source_id, url, title));
+    insert into postings (source_name, title, url, category, series_key) values ('s', '지난 공고', 'https://x/1', 'contest', '지난 공고');`);
+  await db.init(old);
+  await db.init(old);
+  const r = (await old.execute('select upcoming, home_url, prize, detail_at, title from postings')).rows[0];
+  assert.deepEqual([r.upcoming, r.home_url, r.prize, r.detail_at, r.title], [0, null, null, null, '지난 공고']);
+  old.close();
+});

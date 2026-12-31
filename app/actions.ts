@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { collectAll, collectSource } from '@/lib/collect.ts';
+import { keyFor } from '@/lib/majors.ts';
 import {
   addPersonalSource, addSource, blockHost, countOwned, countPersonal, deletePosting, getSource, ownsSource,
   releaseSource, removeSource, setSourceEnabled, shareSource, unblockHost, upsertPostings, type SourceKind,
@@ -17,7 +18,7 @@ import { checkPublicUrl } from '@/lib/safe-url.ts';
 import { isAdmin, logIn, logOut } from '@/lib/admin.ts';
 import { SCHOOLS, KNOWN_BOARDS } from '@/lib/schools.ts';
 import { ensureDefaults } from '@/lib/setup.ts';
-import { cleanTitle, isCategory, isFollowUp, seriesKey, validIso } from '@/lib/text.ts';
+import { cleanTitle, isCategory, isFollowUp, validIso } from '@/lib/text.ts';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 /** Shared data changed: clear the cached postings and re-render every page. */
@@ -169,7 +170,7 @@ export async function runCollect(form: FormData) {
     back(path, `${s.name}: ${r.status}`, r.ok);
   }
   await guard();
-  const all = await collectAll();
+  const all = await collectAll({ budgetMs: 45_000 });
   changed();
   back(path, `수집 완료: ${all.map((r) => `${r.source} ${r.ok ? r.found + '건' : '실패'}`).join(', ')}`);
 }
@@ -197,7 +198,7 @@ export async function addManual(form: FormData) {
       title,
       url,
       category: category as never,
-      seriesKey: seriesKey(title),
+      seriesKey: keyFor(title, null),
       postedAt,
       applyStart: d('applyStart'),
       applyEnd: d('applyEnd'),

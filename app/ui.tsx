@@ -1,9 +1,12 @@
 import type { Posting } from '@/lib/db.ts';
 import type { Forecast } from '@/lib/forecast.ts';
+import type { MajorStatus } from '@/lib/view.ts';
 import { schoolName } from '@/lib/schools.ts';
 import { addDays, CATEGORIES, daysBetween, type Category } from '@/lib/text.ts';
-import { LEAD_DAYS, prepDate, savedKey } from '@/lib/view.ts';
+import { ORG_LABEL, orgKind } from '@/lib/orgs.ts';
+import { LEAD_DAYS, notYetOpen, prepDate, savedKey } from '@/lib/view.ts';
 import { eunNeun } from '@/lib/josa.ts';
+import { majorKey } from '@/lib/majors.ts';
 import { hidePosting, toggleSaved } from './actions.ts';
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -23,6 +26,9 @@ export function Chip({ c }: { c: Category }) {
 }
 
 const STEADY = { high: '해마다 거의 같은 날', medium: '해마다 비슷한 시기', low: '해마다 시기가 달라요' } as const;
+
+/** What a forecast window is about. */
+export const expects = (f: Forecast) => (f.basis === 'deadline' ? '마감' : f.opens ? '접수 시작' : '공고');
 
 /** A small button that hides a recurring notice and comes back to the same page. */
 export function HideButton({ seriesKey, title, back }: { seriesKey: string; title: string; back: string }) {
@@ -65,7 +71,6 @@ export function PrepRow({ f, today, back, saved, anchor }: { f: Forecast; today:
   const ongoing = f.start <= today && today <= f.end;
   const toPrep = daysBetween(today, prep);
   const toOpen = daysBetween(today, f.start);
-  const what = f.basis === 'posted' ? '공고가' : '마감이';
   return (
     <li className={f.late ? 'late' : undefined} id={anchor ? rowId('f', f.seriesKey + f.schoolId) : undefined}>
       {f.late ? (
@@ -76,7 +81,7 @@ export function PrepRow({ f, today, back, saved, anchor }: { f: Forecast; today:
       ) : ongoing ? (
         <div className="dnum now">
           지금
-          <small>{f.basis === 'posted' ? '공고' : '마감'} 예상 기간이에요</small>
+          <small>{expects(f)} 예상 기간이에요</small>
         </div>
       ) : toPrep <= 0 ? (
         <div className="dnum now">
@@ -92,15 +97,15 @@ export function PrepRow({ f, today, back, saved, anchor }: { f: Forecast; today:
       <div className="what">
         <p className="meta">
           <Chip c={f.category} />
-          <span className="from">{f.schoolId ? schoolName(f.schoolId) + ' ' : ''}{f.sourceName}</span>
+          <span className="from">{f.schoolId ? schoolName(f.schoolId) + ' ' : ''}{f.organizer ?? f.sourceName}</span>
         </p>
         <h3>{f.title}</h3>
         <p className="window">
           <b>{md(f.start)} ~ {md(f.end)}</b>{' '}
-          {f.late ? '이 기간에 올라왔어야 하는데 아직 공고를 못 찾았어요. 게시판을 직접 확인해 보세요.' : `${what} 올라올 것으로 예상해요.`}
+          {f.late ? '이 기간에 올라왔어야 하는데 아직 공고를 못 찾았어요. 게시판을 직접 확인해 보세요.' : f.basis === 'deadline' ? '이 기간에 마감할 것으로 예상해요.' : f.opens ? '이 기간에 접수를 시작할 것으로 예상해요.' : '공고가 올라올 것으로 예상해요.'}
           {f.deadline && <> 마감은 {md(f.deadline)} 전후예요.</>}
         </p>
-        {!f.late && toOpen > 0 && <p className="lead">예상 공고까지 {toOpen}일 남았어요. {eunNeun(CATEGORIES[f.category])} {LEAD_DAYS[f.category]}일 전부터 준비하도록 잡았어요.</p>}
+        {!f.late && toOpen > 0 && <p className="lead">예상 기간까지 {toOpen}일 남았어요. {eunNeun(CATEGORIES[f.category])} {LEAD_DAYS[f.category]}일 전부터 준비하도록 잡았어요.</p>}
         <div className="acts">
           <SaveButton seriesKey={f.seriesKey} schoolId={f.schoolId} title={f.title} url={f.history[0]?.url ?? ''} back={back} on={!!saved?.has(savedKey(f.seriesKey, f.schoolId))} />
           <HideButton seriesKey={f.seriesKey} title={f.title} back={back} />
@@ -185,7 +190,8 @@ export function Trace({ f, today }: { f: Forecast; today: string }) {
   );
 }
 
-export function OpenTable({ items, today, back, saved, anchor }: { items: Posting[]; today: string; back: string; saved?: Set<string>; anchor?: boolean }) {
+/** `org` adds what helps judge a contest run by an institution: who runs it, the prize and its own page. */
+export function OpenTable({ items, today, back, saved, anchor, org }: { items: Posting[]; today: string; back: string; saved?: Set<string>; anchor?: boolean; org?: boolean }) {
   return (
     <table className="open">
       <thead>
@@ -199,7 +205,12 @@ export function OpenTable({ items, today, back, saved, anchor }: { items: Postin
               <td className={`d${left <= 7 ? ' soon' : ''}`}>{left === 0 ? '오늘' : `D-${left}`}</td>
               <td className="t">
                 <a href={p.url} target="_blank" rel="noreferrer">{p.title}</a>
-                <div><Chip c={p.category} /> {p.organizer || p.sourceName}</div>
+                <div>
+                  {org ? <OrgTag organizer={p.organizer} /> : <Chip c={p.category} />} {p.organizer || p.sourceName}
+                  {notYetOpen(p, today) && <span className="tag closed">{p.applyStart ? `${md(p.applyStart)} 접수 시작` : '아직 접수 전'}</span>}
+                  {org && p.prize && <span>총 상금 {p.prize}</span>}
+                  {org && p.homeUrl && <a className="site" href={p.homeUrl} target="_blank" rel="noreferrer">대회 홈페이지</a>}
+                </div>
               </td>
               <td className="when">{md(p.applyEnd!)}</td>
               <td className="x">
@@ -213,6 +224,120 @@ export function OpenTable({ items, today, back, saved, anchor }: { items: Postin
         })}
       </tbody>
     </table>
+  );
+}
+
+function OrgTag({ organizer }: { organizer: string | null }) {
+  const k = orgKind(organizer);
+  return k ? <b className="org">{ORG_LABEL[k]}</b> : null;
+}
+
+/**
+ * The listed contests on the next twelve months, one lane each: every past
+ * application period as an ink line on the days it ran, the expected window as
+ * a blue bar, and a call that is open now in red.
+ */
+export function Lanes({ items, today, back, saved }: { items: MajorStatus[]; today: string; back: string; saved: Set<string> }) {
+  const from = today.slice(0, 8) + '01';
+  const total = 365;
+  const at = (iso: string) => ((daysBetween(from, iso) % total) + total) % total;
+  const pct = (d: number) => `${((d / total) * 100).toFixed(2)}%`;
+  /** Left edge and width of a period, cut at the end of the twelve months. */
+  const span = (a: string, b: string, min = 0.9) => {
+    const x = at(a);
+    const w = Math.max(Math.min(daysBetween(a, b) + 1, total - x), 1);
+    return { left: pct(x), width: `max(${pct(w)}, ${min * 4}px)` };
+  };
+  const [y, m] = from.split('-').map(Number);
+  const months = Array.from({ length: 12 }, (_, k) => {
+    const mm = ((m - 1 + k) % 12) + 1;
+    return { m: mm, y: y + Math.floor((m - 1 + k) / 12), k };
+  }).map((mo) => ({ ...mo, x: daysBetween(from, `${mo.y}-${String(mo.m).padStart(2, '0')}-01`) }));
+  return (
+    <div className="lanes">
+      <div className="lane-head" aria-hidden>
+        <span />
+        <div className="track">
+          {months.map((mo) => <i key={mo.k} className={mo.k % 3 ? 'minor' : undefined} style={{ left: pct(mo.x) }}>{mo.m}월</i>)}
+        </div>
+        <span />
+      </div>
+      <ol>
+        {items.map(({ major, calls, open, forecast: f, why }) => (
+          <li key={major.id} id={`m-${major.id}`}>
+            <div className="who">
+              <h3>{major.site ? <a href={major.site} target="_blank" rel="noreferrer">{major.name}</a> : major.name}</h3>
+              <p>{major.host}</p>
+              {calls.length > 0 && (
+                <details className="proof">
+                  <summary>지난 접수 {calls.length}번 보기</summary>
+                  <ol>
+                    {calls.map((c) => (
+                      <li key={c.url + c.end}>
+                        <time>{c.start ? `${ymd(c.start)} ~ ${c.end ? ymd(c.end).slice(5) : ''}` : `${ymd(c.end!)} 마감`}</time>
+                        <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+            </div>
+            <div className="track" aria-hidden style={{ '--rows': Math.max(calls.slice(0, 4).length + (f ? 1 : 0), 1) } as React.CSSProperties}>
+              {months.map((mo) => <s key={mo.k} style={{ left: pct(mo.x) }} />)}
+              {[...calls.slice(0, 4)].reverse().map((c, i) => {
+                const live = !!open && c.end === open.applyEnd;
+                return (
+                  <em key={c.url + c.end} className={`${live ? 'live' : 'was'}${c.start ? '' : ' end-only'}`}
+                    data-y={`'${(c.start ?? c.end!).slice(2, 4)}`}
+                    style={{ ...span(c.start ?? c.end!, c.end ?? c.start!), top: `calc(${i} * var(--step) + var(--pad))` }}
+                    title={`${c.title}: ${c.start ? ymd(c.start) + ' ~ ' : ''}${c.end ? ymd(c.end) : ''}`} />
+                );
+              })}
+              {f && <em className="win" style={{ ...span(f.start < from ? from : f.start, f.end), top: `calc(${calls.slice(0, 4).length} * var(--step) + var(--pad))` }} title={`${f.title}: ${md(f.start)} ~ ${md(f.end)} ${expects(f)} 예상`} />}
+              <u style={{ left: pct(daysBetween(from, today)) }} />
+            </div>
+            <div className="next">
+              {open ? (
+                <>
+                  <span className="tag open">{notYetOpen(open, today) ? '접수 전' : '접수 중'}</span>
+                  <b className="live">{open.applyStart && notYetOpen(open, today) ? `${md(open.applyStart)} 시작` : `${md(open.applyEnd!)} 마감`}</b>
+                  <a href={open.url} target="_blank" rel="noreferrer">공고 보기</a>
+                </>
+              ) : f ? (
+                <>
+                  <b>{md(f.start)} ~ {md(f.end)}</b>
+                  <small>{f.late ? '예상 기간이 지났어요. 홈페이지를 확인하세요' : `${expects(f)} 예상 (${f.start.slice(0, 4)}년)`}</small>
+                </>
+              ) : (
+                <small className="why">{why}</small>
+              )}
+              <SaveButton seriesKey={majorKey(major)} schoolId={null} title={f?.title ?? major.name} url={major.site ?? calls[0]?.url ?? ''} back={back} on={saved.has(savedKey(majorKey(major), null))} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <ul className="legend">
+        <li><i className="k-was-line" />지난해들의 접수 기간</li>
+        <li><i className="k-win" />다음 접수 예상</li>
+        <li><i className="k-live-line" />지금 받는 접수</li>
+        <li><i className="k-today" />오늘</li>
+      </ul>
+    </div>
+  );
+}
+
+/** Expected calls in one line each, for places that link to the full list. */
+export function NextLines({ items }: { items: Forecast[] }) {
+  return (
+    <ul className="next-lines">
+      {items.map((f) => (
+        <li key={f.seriesKey + f.schoolId}>
+          <b>{md(f.start)} ~ {md(f.end)}</b>
+          <span>{f.title}</span>
+          <small>{f.organizer ?? f.sourceName}, {expects(f)} 예상</small>
+        </li>
+      ))}
+    </ul>
   );
 }
 

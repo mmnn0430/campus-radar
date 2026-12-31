@@ -40,26 +40,56 @@ const PLACES =
 const LOCAL = new RegExp(
   `^(?:${PLACES})(?!과학기술원)|교육청|교육지원청|(?:특별자치도|특별자치시|특별시|광역시|특례시)|^[가-힣]{1,4}(?:시|군|구|도)(?:청|의회|보건소)|^[가-힣]{2,3}(?:시|군|구)$`,
 );
-// Nationwide bodies whose name starts with a place, or that the endings below miss.
-const NAMED_PUBLIC = /국민체육진흥공단|한국은행|금융감독원|한국거래소|독립기념관|전쟁기념관|서민금융진흥원|KOTRA|KOICA|코이카|K-?water|코레일|^LH(?![A-Za-z])|^aT(?![A-Za-z])/i;
-const PUBLIC = /(?:공사|공단|진흥원|연구원|정보원|개발원|평가원|관리원|교육원|인력공단|정보사회진흥원|보증기금|위원회|재단|원)$/;
-const ASSOC = /(?:협회|학회|연합회|연맹|협의회|중앙회|기사회|의사회|변호사회|상공회의소|기념사업회|진흥회|협동조합|한국무역협회|단체총연합회|총연합|총연맹)$/;
-const NATIONWIDE = /^(?:한국|대한|국가|국립|국민|국제|중소|소상공인|창업진흥|근로복지|건강보험|예금보험|신용보증|기술보증|도로교통|농업|산림|축산|해양|영화|영상물|언론|전국|독립|사회|환경|에너지|정보통신|소프트웨어|과학|산업|우체국|공무원|사립학교|노사|시청자미디어|농림|식품|주택|교통|우정|문화|콘텐츠|게임|장애인|여성|청년|민주)/;
+// Public bodies by name. "○○원", "○○재단" and "○○진흥회" are also the names
+// private groups take, so those endings alone never make a body public.
+const PUBLIC_NAMES = [
+  // culture, media, tourism
+  '콘텐츠진흥원', '문화정보원', '문화관광연구원', '문화예술교육진흥원', '출판문화산업진흥원', '공예디자인문화진흥원', '저작권위원회', '저작권보호원',
+  '언론진흥재단', '시청자미디어재단', '국제방송교류재단', '영화진흥위원회', '영상물등급위원회', '게임물관리위원회', '문화예술위원회', '국악방송',
+  '국립박물관문화재단', '태권도진흥재단', '예술의전당', '독립기념관', '전쟁기념관', '국가유산진흥원', '한국문화재재단',
+  // digital, science, industry, design
+  '디자인진흥원', '인터넷진흥원', '정보통신산업진흥원', '지능정보사회진흥원', '정보화진흥원', '데이터산업진흥원', '방송통신전파진흥원', '지역정보개발원',
+  '산업기술진흥원', '산업기술기획평가원', '산업기술시험원', '로봇산업진흥원', '세라믹기술원', '과학창의재단', '연구재단', '과학기술기획평가원',
+  '과학기술정보연구원', '표준과학연구원', '전자통신연구원', '생산기술연구원', '기계연구원', '화학연구원', '에너지기술연구원', '항공우주연구원', '원자력연구원',
+  '천문연구원', '해양과학기술원', '지질자원연구원', '건설기술연구원', '철도기술연구원', '식품연구원', '생명공학연구원', '한의학연구원', '전기연구원',
+  '한국과학기술연구원', '한국원자력안전재단', '한국발명진흥회', '지식재산보호원', '지식재산연구원', '특허정보원', '특허기술진흥원',
+  // economy, start-ups, labour, finance
+  '창업진흥원', '중소기업기술정보진흥원', '사회적기업진흥원', '고용정보원', '노동연구원', '산업연구원', '개발연구원', '소비자원', '공정거래조정원', '재정정보원',
+  '서민금융진흥원', '한국은행', '금융감독원', '한국거래소', '우체국금융개발원', '우편사업진흥원', '석유관리원', '대중소기업농어업협력재단',
+  // education, welfare, health, youth
+  '장학재단', '교육학술정보원', '교육개발원', '교육과정평가원', '국가평생교육진흥원', '직업능력연구원', '사학진흥재단', '국제교류재단', '보건산업진흥원',
+  '보건의료정보원', '건강증진개발원', '건강보험심사평가원', '노인인력개발원', '사회보장정보원', '장애인개발원', '보육진흥원', '아동권리보장원',
+  '의약품안전관리원', '청소년활동진흥원', '청소년상담복지개발원', '여성인권진흥원', '양성평등교육진흥원', '건강가정진흥원', '청소년정책연구원', '여성정책연구원', '보건사회연구원',
+  // land, environment, farming, sea, safety, law
+  '국토연구원', '국토안전관리원', '국토교통과학기술진흥원', '교통연구원', '환경연구원', '환경산업기술원', '기상산업기술원', '국립생태원', '임업진흥원', '산림복지진흥원',
+  '수목원정원관리원', '농업기술진흥원', '농림수산식품교육문화정보원', '농촌경제연구원', '축산물품질평가원', '축산환경관리원', '식품안전관리인증원', '식품안전정보원',
+  '해양수산개발원', '해양수산과학기술진흥원', '소방산업기술원', '법제연구원', '행정연구원', '통일연구원', '중앙사회서비스원', '대한적십자사',
+];
+const NAMED_PUBLIC = new RegExp(`^(?:한국)?(?:${PUBLIC_NAMES.join('|')})|KOTRA|KOICA|코이카|K-?water|코레일|^LH(?![A-Za-z])|^aT(?![A-Za-z])`, 'i');
+// State corporations: no private group may call itself one of these.
+const PUBLIC = /(?:공사|공단|보증기금)$/;
+const GROUP = /(?:진흥원|연구원|연구소|정보원|개발원|평가원|교육원|재단|진흥회)$/;
+const ASSOC = /(?:협회|학회|연합회|연맹|협의회|중앙회|기사회|의사회|변호사회|상공회의소|기념사업회|협동조합|총연합|총연맹)$/;
+const NATIONWIDE = /^(?:한국|대한|국가|국민|전국)/;
 
 const RANK: OrgKind[] = ['national', 'public', 'assoc', 'local', 'univ'];
 
 function kindOfOne(raw: string): OrgKind | null {
   const n = raw.replace(/\((?:재|사|주|유|사단법인|재단법인)\)|㈜|재단법인|사단법인|주식회사/g, '').trim();
   if (!n) return null;
-  const packed = n.replace(/\s+/g, '');
+  // "LH 한국토지주택공사", "한국토지주택공사(LH)": the name decides, not the acronym.
+  const packed = n.replace(/\s+/g, '').replace(/\([A-Za-z-]{1,8}\)$/, '').replace(/^[A-Za-z-]{2,8}(?=[가-힣]{4})/, '');
   // 한국대학교육협의회 is an association of universities, not one of them.
   if (UNIV.test(packed) && !ASSOC.test(packed)) return 'univ';
   if (NATIONAL.test(packed)) return 'national';
-  if (NAMED_PUBLIC.test(packed)) return 'public';
+  // National bodies whose full names start with a place.
+  if (/국민체육진흥공단$|^인천국제공항공사$/.test(packed)) return 'public';
   if (LOCAL.test(packed)) return 'local';
+  if (NAMED_PUBLIC.test(packed)) return 'public';
   if (ASSOC.test(packed)) return 'assoc';
-  // "○○재단" and "○○원" are also private; only names that claim the whole country count.
-  if (PUBLIC.test(packed) && NATIONWIDE.test(packed)) return 'public';
+  if (PUBLIC.test(packed)) return 'public';
+  // Not a known public body: a nationwide group, if its name says so.
+  if (GROUP.test(packed) && NATIONWIDE.test(packed)) return 'assoc';
   return null;
 }
 

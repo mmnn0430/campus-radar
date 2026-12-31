@@ -15,7 +15,12 @@ const fx = (n: string) => readFileSync(new URL('./fixtures/' + n, import.meta.ur
 test('organizers: who runs a contest is told from the name', () => {
   const cases: [string | null, string | null][] = [
     ['병무청', 'national'], ['문화체육관광부, 한국콘텐츠진흥원', 'national'], ['국립어린이청소년도서관', 'national'], ['해군', 'national'],
-    ['한국은행', 'public'], ['한국수자원공사', 'public'], ['KOICA (한국국제협력단)', 'public'], ['서민금융진흥원', 'public'], ['한국디자인진흥원', 'public'],
+    ['한국은행', 'public'], ['한국수자원공사', 'public'], ['KOICA (한국국제협력단)', 'public'], ['서민금융진흥원', 'public'], ['한국디자인진흥원', 'public'], ['한국표준과학연구원', 'public'], ['한국석유관리원', 'public'], ['한국장학재단', 'public'], ['농림수산식품교육문화정보원', 'public'], ['국민체육진흥공단', 'public'],
+    // Names that sound official but are private groups.
+    ['(사)한국녹색플랜연구원', 'assoc'], ['한국청년기업가정신재단', 'assoc'], ['환경재단', null], ['청년재단', null], ['삼성꿈장학재단', null], ['경기콘텐츠진흥원', 'local'], ['대구경북디자인진흥원', 'local'], ['서울올림픽기념국민체육진흥공단', 'public'],
+    // An acronym before or after the name, and names that start with a place but serve the country.
+    ['한국토지주택공사(LH)', 'public'], ['LH 한국토지주택공사', 'public'], ['NIA 한국지능정보사회진흥원', 'public'], ['SH서울주택도시공사', 'local'],
+    ['인천국제공항공사', 'public'], ['인천관광공사', 'local'], ['국가유산진흥원', 'public'], ['대한적십자사', 'public'], ['KT문화재단', null],
     ['농업협동조합중앙회', 'assoc'], ['(사)한국건축가협회', 'assoc'], ['한국대학교육협의회', 'assoc'], ['대한건설단체총연합회', 'assoc'],
     ['영천시', 'local'], ['부천시청년청소년과', 'local'], ['충청북도교육청', 'local'], ['대전과학산업진흥원', 'local'], ['(재)대구전통시장진흥재단', 'local'], ['성남문화재단', 'local'], ['인천광역시', 'local'],
     ['국립창원대학교 DRIVE 부트캠프사업단', 'univ'], ['서울대학교', 'univ'],

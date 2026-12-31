@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      SITE_URL: ${{ secrets.SITE_URL || 'https://campus-radar-j46j.vercel.app' }}
+      SITE_URL: ${{ secrets.SITE_URL || 'https://campus-radar-topaz.vercel.app' }}
     steps:
       - name: Call /api/collect
         shell: bash

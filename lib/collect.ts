@@ -1,13 +1,14 @@
 // Fetches each enabled source politely (one request at a time, a pause
 // between pages) and stores what it finds.
 import {
-  isHostBlocked, listSources, recordHistory, recordPeriod, recordRun, recordStatus, upsertPostings, withoutPeriod, type NewPosting, type Source,
+  isHostBlocked, listSources, recordHistory, recordPeriod, recordRun, recordStatus, upsertPostings, withoutPeriod, type NewPosting, type Posting, type Source,
 } from './db.ts';
 import { keyFor, majorByKey } from './majors.ts';
 import { isInstitutionContest } from './orgs.ts';
 import { automationBlocked, checkRobots, MIN_RUN_GAP_MS, REQUEST_GAP_MS, USER_AGENT } from './policy.ts';
-import { parseBoard, parseRss, parseWevity, parseWevityPeriod, type Item, type Period } from './parse.ts';
+import { parseBoard, parseRss, parseWevity, parseWevityPeriod, wevityRemoved, type Item, type Period } from './parse.ts';
 import { priorityOf } from './setup.ts';
+import { forecastable } from './stage.ts';
 import { addDays, classify, isFollowUp, todayKst } from './text.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -178,13 +179,17 @@ export async function collectSource(
 const PERIODS_PER_STEP = 12;
 
 /**
- * Opens the notices of institution contests, one by one, for the application
- * period the lists leave out: lists only say how many days are left. Only the
- * dates, the prize and the contest's own address are kept.
+ * Opens notices one by one for the application period the lists leave out:
+ * lists only say how many days are left, so without it a forecast can only
+ * name the closing day. `open` and `repeating` are institution contests that
+ * are open now or come back every year; `others` is everyone else's that come
+ * back every year. Only the dates are kept, and for institution contests the
+ * prize and the contest's own address.
  */
-export async function collectPeriods(which: 'open' | 'repeating', fetcher = fetchText, deadline = Date.now() + 40_000): Promise<Result | null> {
-  const wanted = (await withoutPeriod(which, todayKst()))
-    .filter((p) => !p.followUp && (majorByKey(p.seriesKey) || isInstitutionContest(p)))
+export async function collectPeriods(which: 'open' | 'repeating' | 'others', fetcher = fetchText, deadline = Date.now() + 40_000): Promise<Result | null> {
+  const institution = (p: Posting) => !!majorByKey(p.seriesKey) || isInstitutionContest(p);
+  const wanted = (await withoutPeriod(which === 'open' ? 'open' : 'repeating', todayKst()))
+    .filter((p) => !p.followUp && (which === 'others' ? !institution(p) && forecastable(p.title, false) : institution(p)))
     .slice(0, PERIODS_PER_STEP);
   if (!wanted.length || !hasRoom(deadline)) return null;
   let found = 0;
@@ -202,7 +207,9 @@ export async function collectPeriods(which: 'open' | 'repeating', fetcher = fetc
       let v: Period | null = null;
       let gone = false;
       try {
-        v = parseWevityPeriod(await fetcher(p.url));
+        const body = await fetcher(p.url);
+        v = parseWevityPeriod(body);
+        gone = !v && wevityRemoved(body);
       } catch (e) {
         gone = /HTTP 4(?:04|10)/.test((e as Error).message);
         if (!gone) throw e;
@@ -212,7 +219,8 @@ export async function collectPeriods(which: 'open' | 'repeating', fetcher = fetc
         if (++odd >= 3) throw new Error('공고 형식을 알아볼 수 없습니다');
         continue;
       }
-      await recordPeriod(p.id, v ?? { applyStart: null, applyEnd: null, homeUrl: null, prize: null });
+      const about = which !== 'others' && v ? { homeUrl: v.homeUrl, prize: v.prize } : { homeUrl: null, prize: null };
+      await recordPeriod(p.id, { applyStart: v?.applyStart ?? null, applyEnd: v?.applyEnd ?? null, ...about });
       read++;
       if (v?.applyStart) found++;
     }
@@ -229,7 +237,9 @@ export async function collectPeriods(which: 'open' | 'repeating', fetcher = fetc
  *  2. application periods of institution contests that are open now;
  *  3. past pages: short boards, then institution lists;
  *  4. application periods of institution contests that come back every year;
- *  5. past pages of everything else.
+ *  5. past pages of everything else;
+ *  6. application periods of all other contests that come back every year. Last,
+ *     as there are thousands, and only a read past tells which ones come back.
  */
 export async function collectAll({ scheduled = false, budgetMs = Infinity, fetcher = fetchText } = {}) {
   const deadline = Date.now() + budgetMs;
@@ -244,9 +254,11 @@ export async function collectAll({ scheduled = false, budgetMs = Infinity, fetch
     if (!hasRoom(deadline)) return results;
     results.push({ source: s.name, ...(await collectSource(s, fetcher, slice(), { history: false })) });
   }
-  const periods = async (which: 'open' | 'repeating') => {
+  const PERIODS = { open: '접수 중 대회 접수 기간', repeating: '해마다 여는 대회 접수 기간', others: '해마다 여는 일반 대회 접수 기간' };
+  const periods = async (which: keyof typeof PERIODS) => {
     const r = await collectPeriods(which, fetcher, slice());
-    if (r) results.push({ source: which === 'open' ? '접수 중 대회 접수 기간' : '해마다 여는 대회 접수 기간', ...r });
+    if (r) results.push({ source: PERIODS[which], ...r });
+    return !!r?.ok && r.found > 0; // nothing read: what is left cannot be read now
   };
   const history = async (list: Source[]) => {
     for (const s of list) {
@@ -261,5 +273,6 @@ export async function collectAll({ scheduled = false, budgetMs = Infinity, fetch
   await history(behind.filter((s) => short(s) || priorityOf(s.url) > 0).sort((a, b) => Number(short(b)) - Number(short(a))));
   await periods('repeating');
   await history(behind.filter((s) => !short(s) && priorityOf(s.url) === 0));
+  while (await periods('others'));
   return results;
 }

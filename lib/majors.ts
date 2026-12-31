@@ -7,7 +7,7 @@
 // start nobody stated stays out, and a contest without dates stays listed as
 // "not confirmed yet" instead of being guessed at.
 import type { Posting } from './db.ts';
-import { seriesKey } from './text.ts';
+import { KEY_RULES, seriesKey } from './text.ts';
 
 export type PastCall = { title: string; start?: string; end: string; url: string };
 export type Major = {
@@ -165,7 +165,7 @@ export const majorByKey = (key: string) => (key.startsWith(PREFIX) ? MAJORS.find
 
 /** The listed contest a title (or an older series key) belongs to. */
 export function majorOf(text: string): Major | null {
-  const t = seriesKey(text).replace(/[^\p{L}\p{N}]+/gu, '');
+  const t = seriesKey(text);
   return MAJORS.find((m) => m.match.test(t) && !m.not?.test(t)) ?? null;
 }
 
@@ -176,9 +176,9 @@ export function keyFor(title: string, schoolId: string | null): string {
   return m ? majorKey(m) : seriesKey(title);
 }
 
-/** Changes whenever the list's names do, so stored keys are worked out again. */
+/** Changes whenever the list's names or the key rules do, so stored keys are worked out again. */
 export const MAJORS_VERSION = String(
-  [...MAJORS.map((m) => `${m.id}${m.match}${m.not ?? ''}`).join('|')].reduce((h, c) => ((h << 5) + h + c.charCodeAt(0)) | 0, 5381) >>> 0,
+  [...`${KEY_RULES}|${MAJORS.map((m) => `${m.id}${m.match}${m.not ?? ''}`).join('|')}`].reduce((h, c) => ((h << 5) + h + c.charCodeAt(0)) | 0, 5381) >>> 0,
 );
 
 /** The confirmed past calls as postings, so forecasts treat them like any other. */

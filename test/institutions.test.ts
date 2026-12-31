@@ -144,8 +144,34 @@ test('when the contest list changes, stored notices and what people saved move a
   await db.setMark('me', '금융감독원 금융공모전', 'hide');
   await applyMajors();
   assert.equal((await db.listPostings())[0].seriesKey, 'major:bok-policy');
-  assert.deepEqual((await db.savedFor('me')).map((s) => s.seriesKey).sort(), ['major:bok-policy', '바다 사진 공모전']);
+  assert.deepEqual((await db.savedFor('me')).map((s) => s.seriesKey).sort(), ['major:bok-policy', '바다사진공모전']);
   assert.deepEqual([...(await db.marksFor('me')).keys()], ['major:fss-contest']);
+});
+
+test('keys stored with spaces move to keys without them, for schools too, and nothing a person wrote is lost', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  const knu = await db.addSource(list({ kind: 'html', url: 'https://board.knu.ac.kr/list', schoolId: 'knu', category: 'scholarship' }));
+  await db.upsertPostings([
+    { ...row(a, 1, '2025 차세대 반도체 경진대회'), seriesKey: '차세대 반도체 경진대회' },
+    { ...row(a, 2, '2026 차세대반도체 경진대회'), seriesKey: '차세대반도체 경진대회' },
+    { ...row(knu, 3, '2026학년도 교내 장학생 선발'), url: 'https://board.knu.ac.kr/3', schoolId: 'knu', seriesKey: '교내 장학생 선발' },
+  ]);
+  const item = (seriesKey: string, schoolId: string | null = null) => ({ seriesKey, schoolId, title: seriesKey, url: 'https://x' });
+  await db.save('school', item('교내 장학생 선발', 'knu'));
+  await db.save('plain', item('차세대 반도체 경진대회'));
+  await db.save('plain', item('차세대반도체 경진대회'));
+  for (const k of ['차세대 반도체 경진대회', '차세대반도체 경진대회']) {
+    await db.save('writer', item(k));
+    await db.updateSaved('writer', k, null, { status: 'preparing', memo: `${k} 메모`, due: null });
+  }
+  await db.setMark('me', '숲 영상 공모전', 'hide');
+  await applyMajors();
+  assert.deepEqual((await db.listPostings({ schoolId: 'knu' })).map((p) => p.seriesKey).sort(), ['교내장학생선발', '차세대반도체경진대회', '차세대반도체경진대회']);
+  assert.deepEqual((await db.savedFor('school')).map((s) => [s.seriesKey, s.schoolId]), [['교내장학생선발', 'knu']]);
+  assert.deepEqual((await db.savedFor('plain')).map((s) => s.seriesKey), ['차세대반도체경진대회']);
+  assert.deepEqual((await db.savedFor('writer')).map((s) => s.memo).sort(), ['차세대 반도체 경진대회 메모', '차세대반도체 경진대회 메모']);
+  assert.deepEqual([...(await db.marksFor('me')).keys()], ['숲영상공모전']);
 });
 
 /** A fake Wevity: page n of each list, and a notice page per contest. */
@@ -217,6 +243,91 @@ test('an unknown notice page is left for later instead of being marked as read',
   const r = await collectPeriods('open', async (u) => (u.endsWith('robots.txt') ? '' : '<p>점검 중</p>'));
   assert.equal(r!.found, 0);
   assert.equal((await db.withoutPeriod('open', todayKst())).length, 1);
+});
+
+test('yearly contests are opened for their period whoever runs them; one-off private ones are not', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  const today = todayKst();
+  await db.upsertPostings([
+    row(a, 1, '제3회 커피 사진 공모전', { applyEnd: addDays(today, -400), organizer: '커피회사' }),
+    row(a, 2, '제4회 커피 사진 공모전', { applyEnd: addDays(today, 5), organizer: '커피회사' }), // open again now
+    row(a, 3, '제1회 산림 영상 공모전', { applyEnd: addDays(today, -500), organizer: '산림청' }),
+    row(a, 4, '제2회 산림 영상 공모전', { applyEnd: addDays(today, -130), organizer: '산림청' }),
+    row(a, 5, '한 번뿐인 라면 공모전', { applyEnd: addDays(today, -20), organizer: '라면회사' }),
+    row(a, 6, '한 번뿐인 과자 공모전', { applyEnd: addDays(today, 9), organizer: '과자회사' }),
+    row(a, 7, '커피 사진 공모전 수상자 발표', { applyEnd: addDays(today, -300), organizer: '커피회사', followUp: true }),
+  ]);
+  const s = site(() => []);
+  assert.equal(await collectPeriods('open', s.fetcher), null);
+  assert.ok((await collectPeriods('repeating', s.fetcher))!.ok);
+  assert.deepEqual(s.asked.splice(0), ['공고 4', '공고 3']);
+  assert.ok((await collectPeriods('others', s.fetcher))!.ok);
+  assert.deepEqual(s.asked, ['공고 2', '공고 1']);
+  const kept = (n: number, ps: db.Posting[]) => { const p = ps.find((x) => x.url.endsWith(`ix=${n}`))!; return [p.applyStart, p.prize, !!p.homeUrl]; };
+  const all = await db.listPostings();
+  assert.deepEqual(kept(4, all), ['2027-02-22', '3천만원~1천만원', true]);
+  assert.deepEqual(kept(2, all), ['2027-02-22', null, false], 'only the dates are kept for private contests');
+  for (const which of ['repeating', 'others'] as const) assert.equal(await collectPeriods(which, s.fetcher), null, 'each page is opened once');
+});
+
+test('a preview site, which shares the live database, leaves its keys alone', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  await db.upsertPostings([{ ...row(a, 1, '2026 숲 영상 공모전'), seriesKey: '숲 영상 공모전' }]);
+  const before = process.env.VERCEL_ENV;
+  try {
+    process.env.VERCEL_ENV = 'preview';
+    await applyMajors();
+    assert.equal((await db.listPostings())[0].seriesKey, '숲 영상 공모전');
+    process.env.VERCEL_ENV = 'production';
+    await applyMajors();
+    assert.equal((await db.listPostings())[0].seriesKey, '숲영상공모전');
+  } finally {
+    if (before === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = before;
+  }
+});
+
+test('a yearly contest stays one while only some of its years have an opening date (cases seen in real notices)', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  await db.upsertPostings([
+    row(a, 1, '제4회 대한민국 학생미술대전', { applyEnd: '2025-05-30' }),
+    row(a, 2, '제5회 대한민국 학생미술대전', { applyStart: '2026-01-20', applyEnd: '2026-04-30' }), // 235 days after last year's closing day
+    row(a, 3, '2026 한 번뿐인 그림 공모전', { applyStart: '2026-03-01', applyEnd: '2026-05-01' }),
+  ]);
+  const ix = (ps: db.Posting[]) => ps.map((p) => Number(p.url.match(/ix=(\d+)/)![1])).sort();
+  assert.deepEqual(ix(await db.listCurrent(null, '2026-12-31')), [1, 2]);
+  assert.ok(ix(await db.withoutPeriod('repeating', '2026-12-31')).includes(1));
+  assert.equal(forecastSeries(await db.listCurrent(null, '2026-12-31'), '2026-12-31').forecasts.length, 1);
+});
+
+test('the past of every list is read before the notices of private yearly contests are opened', async () => {
+  await db.resetDb();
+  const today = todayKst();
+  await db.addSource(list({ name: '전체 마감', url: 'https://www.wevity.com/?c=find&s=1&gub=1&gbn=list&mode=end', pages: 1500 }));
+  const s = site((_, page) => page === 1 ? [
+    { ix: 1, title: '제4회 커피 사진 공모전', org: '커피회사', end: addDays(today, -30) },
+    { ix: 2, title: '제3회 커피 사진 공모전', org: '커피회사', end: addDays(today, -395) },
+  ] : []);
+  // The older notice's page cannot be read: it is tried once more, not over and over.
+  const fetcher = async (u: string) => { const body = await s.fetcher(u); return /ix=2$/.test(u) ? '<p>점검 중</p>' : body; };
+  const results = await collectAll({ scheduled: true, budgetMs: 18_000, fetcher });
+  assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+  assert.deepEqual(s.asked, ['전체 마감 1', '전체 마감 2', '전체 마감 4', '전체 마감 5', '공고 1', '공고 2', '공고 2']);
+});
+
+test('removed notices are not asked for again and do not hold up the ones behind them', async () => {
+  await db.resetDb();
+  const a = await db.addSource(list());
+  const today = todayKst();
+  await db.upsertPostings([1, 2, 3, 4].map((n) => row(a, n, `제${5 - n}회 나무 사진 공모전`, { applyEnd: addDays(today, -365 * n), organizer: '산림청' })));
+  const s = site(() => []);
+  const removed = "<script>alert('이미 삭제된 데이터입니다.\\n다시 시도하시기 바랍니다.')</script>";
+  const r = await collectPeriods('repeating', async (u) => (/ix=[123]$/.test(u) ? removed : s.fetcher(u)));
+  assert.deepEqual([r!.ok, r!.status], [true, '성공: 4건 중 1건의 접수 기간 확인']);
+  assert.equal((await db.withoutPeriod('repeating', today)).length, 0);
 });
 
 test('keys never collide with ordinary series', () => {

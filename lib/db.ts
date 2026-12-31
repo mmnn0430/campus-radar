@@ -461,14 +461,17 @@ async function upsertNamed(items: NewPosting[]) {
   return added;
 }
 
-/** Notices whose own page has not been read for its application period yet. */
+/**
+ * Notices whose own page has not been read for its application period yet:
+ * those open now, or those of contests that come back every year (open again or not).
+ */
 export async function withoutPeriod(which: 'open' | 'repeating', today: string): Promise<Posting[]> {
   const rows = await q(
-    `select * from postings where detail_at is null and url like 'https://www.wevity.com/%' and organizer is not null and
+    `select * from postings where detail_at is null and url like 'https://www.wevity.com/%' and
        source_id in (select id from sources where shared = 1 and enabled = 1) and
-       ${which === 'open' ? 'apply_end >= ?' : `apply_end < ? and id in (${REPEATING})`}
+       ${which === 'open' ? 'organizer is not null and apply_end >= ?' : `id in (${REPEATING})`}
      order by apply_end ${which === 'open' ? 'asc' : 'desc'}`,
-    [today],
+    which === 'open' ? [today] : [],
   );
   return rows.rows.map((r) => toPosting(r as Row));
 }
@@ -481,10 +484,14 @@ export async function recordPeriod(id: number, v: { applyStart: string | null; a
 }
 
 const WHEN = 'coalesce(apply_start, posted_at, apply_end)';
-/** Notices whose first and last dates are at least nine months apart: the least a yearly forecast needs. */
+/**
+ * Notices of series whose dates span at least nine months: the least a yearly
+ * forecast needs. From the earliest opening to the latest closing day, because
+ * one year may have both and another only the closing day.
+ */
 const REPEATING = `select p2.id from postings p2 join (
     select ifnull(school_id, '') s, series_key k from postings where ${WHEN} is not null
-    group by 1, 2 having julianday(max(${WHEN})) - julianday(min(${WHEN})) >= 270
+    group by 1, 2 having julianday(max(coalesce(apply_end, posted_at, apply_start))) - julianday(min(${WHEN})) >= 270
   ) r on r.s = ifnull(p2.school_id, '') and r.k = p2.series_key`;
 const SHARED = '(source_id is null or source_id in (select id from sources where shared = 1))';
 const FOR_SCHOOL = '(school_id is null or school_id = ?)';
@@ -525,10 +532,31 @@ export async function setMeta(key: string, value: string) {
   await q('insert into meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value', [key, value]);
 }
 /**
+ * Keys used to keep their spaces. Takes them out of every table, in SQL: it runs
+ * on a page request, too soon for thousands of single updates. Where a person saved
+ * both spellings the two become one, unless they wrote something on the second.
+ */
+async function squashKeys() {
+  const spaced = "instr(series_key, ' ') > 0";
+  const squashed = "series_key = replace(series_key, ' ', '')";
+  await (await db()).batch(
+    [
+      `update postings set ${squashed} where ${spaced}`,
+      `update or ignore saved set ${squashed} where ${spaced}`,
+      `delete from saved where ${spaced} and memo = '' and due is null and status = 'interested'`,
+      `update or ignore posting_marks set ${squashed} where ${spaced}`,
+      `delete from posting_marks where ${spaced}`,
+    ],
+    'write',
+  );
+}
+
+/**
  * Works out the key of every external notice again, and moves what people
- * saved or hid along with it, after the list of contests changed.
+ * saved or hid along with it, after the list of contests or the key rules changed.
  */
 export async function rekey(keyOf: (title: string) => string, movedKey: (oldKey: string) => string | null) {
+  await squashKeys();
   const stmts: InStatement[] = [];
   for (const r of (await q('select id, title, series_key from postings where school_id is null')).rows) {
     const k = keyOf(String(r.title));

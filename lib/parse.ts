@@ -136,6 +136,9 @@ export function parseWevity(html: string, today = todayKst()): Item[] {
   return out;
 }
 
+/** Wevity answers for a notice it took down with a normal page that only says so. */
+export const wevityRemoved = (html: string) => html.includes('이미 삭제된 데이터');
+
 export type Period = { applyStart: string | null; applyEnd: string | null; homeUrl: string | null; prize: string | null };
 /**
  * The summary table on top of a Wevity notice: application period, prize and

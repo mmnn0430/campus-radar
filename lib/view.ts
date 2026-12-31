@@ -40,7 +40,7 @@ const packedPostings = unstable_cache(
   // they shrink to a fraction of that.
   async (schoolId: string | null, today: string) =>
     gzipSync(JSON.stringify(await listCurrent(schoolId, today, 'major:'))).toString('base64'),
-  ['shared-postings-v2'],
+  ['shared-postings-v3'],
   { tags: [POSTINGS_TAG], revalidate: 900 },
 );
 const sharedPostings = async (schoolId: string | null, today: string): Promise<Posting[]> =>
@@ -48,7 +48,7 @@ const sharedPostings = async (schoolId: string | null, today: string): Promise<P
 const sharedCount = unstable_cache(async (schoolId: string | null) => countShared(schoolId), ['shared-count-v1'], { tags: [POSTINGS_TAG], revalidate: 900 });
 const everyoneChoices = unstable_cache(
   async () => ({ marks: [...(await marksFor(EVERYONE)).entries()], words: await mutedWords(EVERYONE) }),
-  ['everyone-choices-v1'],
+  ['everyone-choices-v2'],
   { tags: [POSTINGS_TAG], revalidate: 900 },
 );
 

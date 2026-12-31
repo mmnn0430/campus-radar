@@ -39,8 +39,10 @@ export function ensureDefaults() {
   return done;
 }
 
-/** Lines stored notices up with the contest list whenever the list changes. */
+/** Lines stored notices up with the contest list and the key rules whenever either changes. */
 export async function applyMajors() {
+  // A preview of a branch uses the live database, whose site still runs the old rules.
+  if (process.env.VERCEL_ENV === 'preview') return;
   if ((await getMeta('majors')) === MAJORS_VERSION) return;
   await rekey((title) => keyFor(title, null), (old) => {
     const m = majorOf(old);

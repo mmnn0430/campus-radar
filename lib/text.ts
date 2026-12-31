@@ -35,7 +35,12 @@ export function isFollowUp(title: string) {
   );
 }
 
-/** Removes years, editions, dates and filler so one event lines up across years. */
+/**
+ * Removes years, editions, dates and filler so one event lines up across years.
+ * Spaces go too: "차세대 반도체" one year is "차세대반도체" the next. Raise
+ * KEY_RULES when these rules change, so stored keys are worked out again.
+ */
+export const KEY_RULES = 2;
 export function seriesKey(title: string) {
   let t = title.normalize('NFKC').toLowerCase();
   t = t
@@ -47,9 +52,7 @@ export function seriesKey(title: string) {
     .replace(/\d{1,2}\s*[./]\s*\d{1,2}\s*(?:\([^)]*\))?/g, ' ')
     .replace(/(?:마감|연장|재공고|추가\s*모집|수정|긴급|필독|중요|new|공지)/g, ' ')
     .replace(/(?:안내|공고|알림|모집|신청|접수|개최)(?:\s*(?:안내|공고|알림))?/g, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
+    .replace(/[^\p{L}\p{N}]+/gu, '');
   return t;
 }
 

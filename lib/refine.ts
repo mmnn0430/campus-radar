@@ -2,6 +2,7 @@
 // or "hide", their muted words, the admin's choices for everyone, then the
 // automatic filter for ads and school admin notices.
 import type { Marks, Posting } from './db.ts';
+import { majorByKey } from './majors.ts';
 import { noiseReason } from './relevance.ts';
 
 export type HiddenWhy = { reason: string; by: 'me' | 'admin' | 'auto' };
@@ -24,7 +25,8 @@ export function why(p: Posting, c: Choices): HiddenWhy | null {
   if (all === 'hide') return { reason: '관리자가 숨김', by: 'admin' };
   const aw = has(p.title, c.everyoneWords);
   if (aw) return { reason: `'${aw}' 단어 숨김(관리자)`, by: 'admin' };
-  const auto = noiseReason(p.title, p.category);
+  // The listed contests were picked by hand; a word in their name must not hide them.
+  const auto = majorByKey(p.seriesKey) ? null : noiseReason(p.title, p.category);
   return auto ? { reason: auto, by: 'auto' } : null;
 }
 

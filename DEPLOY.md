@@ -42,7 +42,7 @@ GitHub에서 PR #2를 `main`에 병합하세요. Vercel은 `main`이 바뀔 때�
 
 `vercel.json`에 따라 매일 새벽 3시(한국 시간, 앞뒤 1시간 오차)에 Vercel이 `/api/collect`를 호출해요. 한 번에 50초까지만 수집하고, 남은 출처는 다음 날 이어서 해요. 무료 요금제는 하루 한 번까지만 자동 실행할 수 있어요.
 
-처음에는 위비티 마감 목록을 약 4년 전까지 거슬러 읽어야 예상 일정이 생겨요. 하루 한 번이면 한 달 넘게 걸려서, GitHub Actions가 한 시간마다 수집을 한 번 더 불러요(`.github/workflows/collect.yml`). GitHub은 바쁠 때 예약 실행을 늦추거나 건너뛰기도 해요.
+처음에는 위비티 마감 목록을 사이트에 남아 있는 데까지 거슬러 읽어야 예상 일정이 늘어나요(정부·공공기관, 공기업, 협회·재단 목록을 먼저 읽어요). 하루 한 번이면 한 달 넘게 걸려서, GitHub Actions가 한 시간마다 수집을 한 번 더 불러요(`.github/workflows/collect.yml`). GitHub은 바쁠 때 예약 실행을 늦추거나 건너뛰기도 해요.
 
 따로 넣을 비밀값은 없어요. 작업이 GitHub에서 "이 저장소의 main 브랜치에서 돌고 있다"는 서명된 토큰을 받아 보내고, 사이트는 GitHub 공개 키로 서명을 확인한 뒤 Vercel이 배포한 저장소와 브랜치가 맞을 때만 수집해요. 사이트 주소가 `https://campus-radar-topaz.vercel.app`이 아니면 저장소 Secrets에 `SITE_URL`을 넣으세요.
 

@@ -10,6 +10,8 @@ export type Item = {
   applyStart?: string | null;
   applyEnd?: string | null;
   organizer?: string | null;
+  /** The list marks it as not open for applications yet. */
+  upcoming?: boolean;
 };
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -128,7 +130,36 @@ export function parseWevity(html: string, today = todayKst()): Item[] {
       postedAt: null,
       applyEnd: applyEnd && validIso(applyEnd) ? applyEnd : null,
       organizer: squash(li.find('.organ').text()) || null,
+      upcoming: li.find('.dday').hasClass('future') || /접수\s*예정/.test(day),
     });
   });
   return out;
+}
+
+export type Period = { applyStart: string | null; applyEnd: string | null; homeUrl: string | null; prize: string | null };
+/**
+ * The summary table on top of a Wevity notice: application period, prize and
+ * the contest's own page. The notice text, poster and files below it are not
+ * read out or kept. Null when the page has no such table.
+ */
+export function parseWevityPeriod(html: string): Period | null {
+  const $ = cheerio.load(html);
+  if (!$('.cd-info-list > li').length) return null;
+  const field = (label: string) =>
+    $('.cd-info-list > li').filter((_, el) => squash($(el).children('.tit').first().text()) === label).first();
+  const value = (label: string) => {
+    const li = field(label).clone();
+    li.children('.tit, .cil-dday').remove();
+    return squash(li.text());
+  };
+  const days = [...(value('접수기간') || $('input[name="during"]').attr('value') || '').matchAll(/20\d{2}-\d{2}-\d{2}/g)]
+    .map((m) => m[0]).filter(validIso);
+  const [a, b] = days;
+  const ok = days.length === 2 && a <= b;
+  let homeUrl: string | null = null;
+  try {
+    const u = new URL(field('홈페이지').find('a').attr('href') || value('홈페이지'));
+    if (/^https?:$/.test(u.protocol)) homeUrl = u.toString();
+  } catch { /* no usable address */ }
+  return { applyStart: ok ? a : null, applyEnd: ok ? b : null, homeUrl, prize: value('총 상금').slice(0, 40) || null };
 }

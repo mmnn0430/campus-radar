@@ -13,6 +13,17 @@ const POST_PARAMS: Record<string, string[]> = { 'wevity.com': ['ix'] };
  */
 const LIST_CONTEXT = /^(?:page|pageindex|pageno|perpage|cpage|startpage|listno|searchtxt|searchdiv|searchtype|searchtext|searchword|searchkey|btin\.page|btin\.search_type|btin\.search_text|btin\.note_div|popupdeco)$/i;
 
+/** Whether a link names its post exactly, so every row with the same link is that post. */
+export function isNamedPost(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const named = POST_PARAMS[u.hostname.replace(/^www\./, '')];
+    return !!named && named.every((k) => u.searchParams.get(k));
+  } catch {
+    return false;
+  }
+}
+
 /** A key for the post a link points at, or null when the link cannot identify one. */
 export function postKey(url: string): string | null {
   let u: URL;
@@ -50,7 +61,7 @@ export function dedupePostings(items: Posting[]): Posting[] {
   const drop = new Set<number>();
   const merged = new Map<number, Posting>();
   for (const g of groups.values()) {
-    if (g.length < 2 || g.length > MAX_VERSIONS) continue;
+    if (g.length < 2 || (g.length > MAX_VERSIONS && !isNamedPost(g[0].url))) continue;
     const sorted = [...g].sort((a, b) => b.id - a.id);
     const keep = { ...sorted[0] };
     for (const old of sorted.slice(1)) {
@@ -58,6 +69,8 @@ export function dedupePostings(items: Posting[]): Posting[] {
       keep.applyStart ??= old.applyStart;
       keep.applyEnd ??= old.applyEnd;
       keep.organizer ??= old.organizer;
+      keep.homeUrl ??= old.homeUrl;
+      keep.prize ??= old.prize;
       drop.add(old.id);
     }
     merged.set(keep.id, keep);

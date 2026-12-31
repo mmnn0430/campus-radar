@@ -8,7 +8,7 @@ let id = 0;
 const p = (title: string, postedAt: string | null, extra: Partial<Posting> = {}): Posting => ({
   id: ++id, sourceId: 1, sourceName: '테스트', schoolId: 'knu', title, url: 'https://x/' + id,
   category: classify(title), seriesKey: seriesKey(title), postedAt, applyStart: null, applyEnd: null,
-  organizer: null, followUp: isFollowUp(title), manual: false, ...extra,
+  organizer: null, followUp: isFollowUp(title), manual: false, upcoming: false, homeUrl: null, prize: null, ...extra,
 });
 
 test('series key ignores years, editions and dates', () => {

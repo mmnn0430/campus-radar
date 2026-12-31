@@ -1,4 +1,4 @@
-import { listPostings, visibleSources } from '@/lib/db.ts';
+import { listManual, visibleSources } from '@/lib/db.ts';
 import { myId } from '@/lib/me.ts';
 import { PERSONAL } from '@/lib/policy.ts';
 import { EXTERNAL_LINKS } from '@/lib/schools.ts';
@@ -20,7 +20,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   const visible = await visibleSources(await myId());
   const external = visible.filter((s) => !s.schoolId);
   const used = visible.filter((s) => s.mine).length;
-  const manual = (await listPostings()).filter((p) => p.manual).slice(0, 30);
+  const manual = await listManual(30);
 
   return (
     <>
@@ -48,7 +48,7 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
 
         <section className="block">
           <h2>자동으로 모으는 곳</h2>
-          <p className="sub">위비티는 하루 한두 번만 확인해요. 마감된 공고 목록도 함께 읽어서 지난 기록을 쌓아요.</p>
+          <p className="sub">위비티의 정부·공공기관, 공기업, 협회·재단 목록을 가장 먼저 읽고, 전체 목록은 그다음에 읽어요. 새 공고는 6시간에 한 번까지만 확인하고, 마감된 공고 목록은 사이트에 남아 있는 데까지 한 번만 거슬러 읽어요.</p>
           {admin && <form action={runCollect} style={{ marginBottom: 14 }}>
             <input type="hidden" name="from" value="/sources" />
             <button className="line">전부 지금 가져오기</button>

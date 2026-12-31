@@ -2,6 +2,7 @@
 // posted in earlier years. Only series seen in two or more years are forecast,
 // and every forecast keeps the past dates it came from.
 import type { Posting } from './db.ts';
+import { majorByKey } from './majors.ts';
 import { forecastable } from './stage.ts';
 import { addDays, daysBetween, todayKst, type Category } from './text.ts';
 
@@ -13,7 +14,10 @@ export type Forecast = {
   category: Category;
   sourceName: string;
   schoolId: string | null;
+  organizer: string | null;
   basis: 'posted' | 'deadline';
+  /** Every past date is the day applications opened, not the day a notice went up. */
+  opens: boolean;
   history: Occurrence[];
   /** Expected posting (or deadline) window in the target year. */
   start: string;
@@ -55,6 +59,9 @@ export function nextTitle(title: string, years: number) {
     .trim();
 }
 
+/** A window this wide says nothing useful: the date moved, it did not drift. */
+const MAX_SPREAD = 90;
+
 /** How long a missed window stays up as "late" before the next year's is shown. */
 export const LATE_DAYS = 30;
 
@@ -95,7 +102,7 @@ export function forecastSeries(
     }
     if (occ.length < 2) continue;
     if (occ.some((d, i) => i > 0 && daysBetween(occ[i - 1].date, d.date) < 270)) {
-      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: '한 해에 여러 번 열려 연 단위로 예측하지 않음' });
+      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: '한 해에 여러 번 열려서 연 단위로 예상하지 않아요' });
       continue;
     }
 
@@ -114,6 +121,10 @@ export function forecastSeries(
     }));
     const mid = median(days);
     const spread = Math.max(...days) - Math.min(...days);
+    if (spread > MAX_SPREAD) {
+      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: '해마다 시기가 크게 달라 예상하지 않아요' });
+      continue;
+    }
     const pad = history.length >= 3 ? 3 : 7;
     const lo = Math.min(...days) - pad;
     const hi = Math.max(...days) + pad;
@@ -121,12 +132,17 @@ export function forecastSeries(
     // Target the next window that has not already ended or already been posted.
     const lastYear = Math.max(...cycles);
     let year = lastYear + 1;
+    // A later call may be known by its deadline alone (lists give no opening
+    // date). It is that year's call, so expect the one after it.
+    const newest = group.reduce((m, p) => (p.applyEnd && p.applyEnd > m ? p.applyEnd : m), '');
+    while (newest && newest >= addDays(fromDayOfYear(year, lo), -45) && year <= lastYear + 2) year++;
+    const seen = year - 1;
     // A window that ended in the last few weeks with nothing posted stays up
     // as "late" so people check the board, instead of jumping a year ahead.
     const late = fromDayOfYear(year, hi) < today && daysBetween(fromDayOfYear(year, hi), today) <= LATE_DAYS;
     if (!late) while (fromDayOfYear(year, hi) < today) year++;
-    if (year > lastYear + 2) {
-      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: `${lastYear}년 이후 기록이 없어 중단됐을 수 있음` });
+    if (year > seen + 2) {
+      skipped.push({ seriesKey: latest.seriesKey, title: latest.title, reason: `${seen}년 이후 기록이 없어서 예상하지 않아요` });
       continue;
     }
 
@@ -138,15 +154,19 @@ export function forecastSeries(
     }
     const confidence: Forecast['confidence'] =
       history.length >= 3 && spread <= 14 ? 'high' : spread <= 31 ? 'medium' : 'low';
-    const what = basis === 'posted' ? '게시' : '마감';
+    const opens = basis === 'posted' && occ.every((d) => d.p.applyStart);
+    const what = basis === 'deadline' ? '마감' : opens ? '접수 시작' : '게시';
+    const major = majorByKey(latest.seriesKey);
     forecasts.push({
       seriesKey: latest.seriesKey,
-      title: nextTitle(occ[occ.length - 1].p.title, year - cycles[cycles.length - 1]),
+      title: major ? `${year} ${major.name}` : nextTitle(occ[occ.length - 1].p.title, year - cycles[cycles.length - 1]),
       lastTitle: occ[occ.length - 1].p.title,
       category: latest.category,
       sourceName: latest.sourceName,
       schoolId: latest.schoolId,
+      organizer: major?.host ?? [...dated].reverse().find((d) => d.p.organizer)?.p.organizer ?? null,
       basis,
+      opens,
       history: history.sort((a, b) => b.year - a.year),
       start: fromDayOfYear(year, lo),
       end: fromDayOfYear(year, hi),

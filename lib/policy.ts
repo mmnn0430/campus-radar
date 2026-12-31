@@ -1,7 +1,9 @@
 // Collection rules that keep the app on the right side of copyright, site
 // terms and server load:
 //  - Only facts are stored: title, dates, organizer and a link back to the
-//    original. Notice bodies, posters and attachments are never fetched.
+//    original. For contests run by institutions the notice page is opened once
+//    for its application period, prize and home page (lib/collect.ts,
+//    collectPeriods). Notice bodies, posters and attachments are never kept.
 //  - Hosts whose terms forbid automated collection are never fetched.
 //  - Each host's robots.txt is honoured for our user agent.
 //  - A site owner's removal request blocks the host and deletes what it gave us.

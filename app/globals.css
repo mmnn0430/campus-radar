@@ -234,7 +234,7 @@ a.site { font-weight: 500 !important; text-decoration: underline !important; tex
 .legend .k-was-line, .legend .k-live-line { width: 22px; height: 3px; background: var(--ink); }
 .legend .k-live-line { height: 5px; background: var(--red); }
 .legend .k-today { width: 1.5px; height: 13px; background: var(--red); }
-#org h3 { margin: 24px 0 4px; font: 700 18px/1.4 var(--display); }
+#org > h3 { margin: 24px 0 4px; font: 700 18px/1.4 var(--display); }
 .next-lines { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--grid); }
 .next-lines li { display: grid; grid-template-columns: 230px minmax(0, 1fr) minmax(0, auto); gap: 0 18px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--grid); }
 .next-lines b { color: var(--blue); white-space: nowrap; }

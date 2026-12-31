@@ -4,7 +4,7 @@ import { schoolName } from '@/lib/schools.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { currentSchool, dashboard, parseCats } from '@/lib/view.ts';
 import { followWord, unfollowWord } from './actions.ts';
-import { Chip, Flash, NextLines, OpenTable, PrepRow, Radar, rowId, ymd } from './ui.tsx';
+import { Chip, Flash, Lanes, NextLines, OpenTable, PrepRow, Radar, rowId, ymd } from './ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,13 +21,19 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const d = await dashboard(school, cats, { owner: await myId(), q });
   const later = d.forecasts.filter((f) => !d.prepareNow.includes(f)).slice(0, 10);
   const allOpen = sp.open === 'all';
+  const allOrg = sp.org === 'all';
   const org = d.institutions;
+  // Open calls first, then by when the next one is expected; contests without a forecast last.
+  const when = (m: (typeof org.majors)[number]) => (m.open ? '0' + m.open.applyEnd : m.forecast ? '1' + m.forecast.start : '2');
+  const majors = [...org.majors].sort((a, b) => when(a).localeCompare(when(b)));
+  const otherOrg = org.forecasts.filter((f) => !majors.some((m) => m.forecast === f));
   const params = (extra: Record<string, string>) => {
     const u = new URLSearchParams({ ...(one ? { cat: one } : {}), ...(q ? { q } : {}), ...extra });
     const s = u.toString();
     return s ? `/?${s}` : '/';
   };
-  const back = params(allOpen ? { open: 'all' } : {});
+  const shown = { ...(allOpen ? { open: 'all' } : {}), ...(allOrg ? { org: 'all' } : {}) };
+  const back = params(shown);
   const nothingFound = !!q && !d.open.length && !d.forecasts.length;
   const hits = d.interestHits;
   const shownOpen = allOpen ? d.open : d.open.slice(0, OPEN_SHOWN);
@@ -116,14 +122,35 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <section className="block" id="org">
             <h2>국가기관·협회 대회</h2>
             <p className="sub">정부 부처, 공공기관, 전국 단위 협회가 여는 대회예요. 가장 먼저 모으고, 공고마다 접수 기간을 따로 확인해요.</p>
-            {org.open.length > 0 && <OpenTable items={org.open.slice(0, ORG_SHOWN)} today={d.today} back={back} saved={d.savedKeys} org />}
-            {org.forecasts.length > 0 && (
+            {org.open.length > 0 && <OpenTable items={allOrg ? org.open : org.open.slice(0, ORG_SHOWN)} today={d.today} back={back} saved={d.savedKeys} org />}
+            {allOrg ? (
               <>
-                <h3>다음에 열릴 대회</h3>
-                <NextLines items={org.forecasts.slice(0, ORG_SHOWN)} />
+                <h3>대표 대회 일정표</h3>
+                <p className="sub">날짜는 연결된 공고나 기사에 적힌 접수 기간이에요. 두 해 이상 확인한 대회만 다음 접수를 예상하고, 나머지는 이유를 적어 뒀어요.</p>
+                <Lanes items={majors} today={d.today} back={back} saved={d.savedKeys} />
+                <h3>모은 기록으로 예상한 대회</h3>
+                <p className="sub">마감된 공고 목록을 거슬러 읽어서, 두 해 이상 열린 것을 확인한 대회예요.</p>
+                {otherOrg.length > 0 ? (
+                  <ol className="prep">{otherOrg.map((f) => <PrepRow key={f.seriesKey} f={f} today={d.today} back={back} saved={d.savedKeys} />)}</ol>
+                ) : (
+                  <p className="blank">두 해 이상 열린 것을 확인한 대회가 아직 없어요. 지난 기록을 어디까지 읽었는지는 <Link href="/sources">외부 공고</Link>에서 볼 수 있어요.</p>
+                )}
+                <p className="note">
+                  주최 이름을 보고 중앙정부, 공공기관, 전국 단위 협회·학회로 나눠요. 시·군·구와 대학이 여는 대회, 서포터즈와 기자단은 여기 넣지 않았고 아래 ‘지금 접수 중’에서 볼 수 있어요.
+                </p>
+                <p className="more"><Link href={params(allOpen ? { open: 'all' } : {}) + '#org'}>기관·협회 대회 접기</Link></p>
+              </>
+            ) : (
+              <>
+                {org.forecasts.length > 0 && (
+                  <>
+                    <h3>다음에 열릴 대회</h3>
+                    <NextLines items={org.forecasts.slice(0, ORG_SHOWN)} />
+                  </>
+                )}
+                <p className="more"><Link href={params({ ...shown, org: 'all' }) + '#org'} scroll={false}>접수 중인 기관·협회 대회 {org.open.length}건과 대표 대회 일정표 펼치기</Link></p>
               </>
             )}
-            <p className="more"><Link href="/majors">대표 대회 일정표와 접수 중인 기관·협회 대회 {org.open.length}건 보기</Link></p>
           </section>
         )}
 
@@ -187,7 +214,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
             <>
               <OpenTable items={shownOpen} today={d.today} back={back} saved={d.savedKeys} anchor />
               {!allOpen && d.open.length > OPEN_SHOWN && (
-                <p className="more"><Link href={params({ open: 'all' }) + '#open'} scroll={false}>접수 중인 공고 {d.open.length}건 전부 보기</Link></p>
+                <p className="more"><Link href={params({ ...shown, open: 'all' }) + '#open'} scroll={false}>접수 중인 공고 {d.open.length}건 전부 보기</Link></p>
               )}
             </>
           ) : (

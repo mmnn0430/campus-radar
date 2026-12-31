@@ -41,7 +41,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
                   {(Object.keys(CATEGORIES) as Category[]).map((c) => (
                     <label key={c}>
                       <input id={`cat-${c}`} type="checkbox" name="cat" value={c} defaultChecked={cats.includes(c)} />
-                      <i className={`c-${c}`} style={{ width: 12, height: 12, borderRadius: 3, display: 'inline-block' }} />
+                      <i className={`c-${c}`} />
                       {CATEGORIES[c]}
                     </label>
                   ))}

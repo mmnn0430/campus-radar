@@ -4,7 +4,7 @@ import { schoolName } from '@/lib/schools.ts';
 import { CATEGORIES, type Category } from '@/lib/text.ts';
 import { currentSchool, dashboard, parseCats } from '@/lib/view.ts';
 import { followWord, unfollowWord } from './actions.ts';
-import { Chip, Flash, OpenTable, PrepRow, Ribbon, ymd } from './ui.tsx';
+import { Chip, Flash, OpenTable, PrepRow, Radar, rowId, ymd } from './ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,33 +28,36 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const back = params(allOpen ? { open: 'all' } : {});
   const nothingFound = !!q && !d.open.length && !d.forecasts.length;
   const hits = d.interestHits;
+  const shownOpen = allOpen ? d.open : d.open.slice(0, OPEN_SHOWN);
+  const anchors = new Set(
+    nothingFound ? [] : [...[...d.prepareNow, ...later].map((f) => rowId('f', f.seriesKey + f.schoolId)), ...shownOpen.map((p) => rowId('p', String(p.id)))],
+  );
 
   return (
     <>
-      <div className="cover">
+      <div className="cover home">
         <div className="inner hero">
-          <div className="hero-top">
-            <div>
-              <h1>다음 기회가 열리기 전에</h1>
-              <p>지난 몇 년의 공고 날짜로 공모전·장학금·교환학생 모집이 다시 열릴 때를 미리 알려 드려요.</p>
-            </div>
-            <div className="school">
-              {school ? schoolName(school) : '학교를 아직 고르지 않았어요'}
-              <Link href="/school">{school ? '바꾸기' : '학교 고르기'}</Link>
-            </div>
+          <div className="hero-text">
+            <h1>다음 기회가 <br className="wide" />열리기 전에</h1>
+            <p>지난 몇 년 동안 공고가 올라온 날짜를 겹쳐 보고, 공모전·장학금·교환학생 모집이 다시 열릴 때를 미리 알려 드려요.</p>
+            <p className="school">
+              {school ? <><b>{schoolName(school)}</b> 공지도 함께 보고 있어요.</> : '학교를 고르면 학교 공지도 함께 볼 수 있어요.'}
+              <Link href="/school">{school ? '학교 바꾸기' : '학교 고르기'}</Link>
+            </p>
+            <form className="search big" role="search" action="/">
+              {one && <input type="hidden" name="cat" value={one} />}
+              <label className="sr" htmlFor="q">공고 찾기</label>
+              <input id="q" name="q" type="search" defaultValue={q} placeholder="반도체, 장학금, 서포터즈" />
+              <button>찾기</button>
+            </form>
+            <ul className="summary" aria-label="한눈에 보기">
+              <li><a href="#open">이번 주 마감<b>{d.summary.dueThisWeek}건</b></a></li>
+              <li><a href="#prep">지금 준비할 것<b>{d.summary.prepare}건</b></a></li>
+              <li><a href="#later">30일 안에 열릴 예상<b>{d.summary.openingSoon}건</b></a></li>
+              <li><Link href="/saved">관심 공고<b>{d.summary.saved}건</b></Link></li>
+            </ul>
           </div>
-          <form className="search big" role="search" action="/">
-            {one && <input type="hidden" name="cat" value={one} />}
-            <label className="sr" htmlFor="q">공고 찾기</label>
-            <input id="q" name="q" type="search" defaultValue={q} placeholder="반도체, 장학금, 서포터즈" />
-            <button>찾기</button>
-          </form>
-          <ul className="summary" aria-label="한눈에 보기">
-            <li><a href="#open"><b>{d.summary.dueThisWeek}</b>이번 주 마감</a></li>
-            <li><a href="#prep"><b>{d.summary.prepare}</b>지금 준비할 것</a></li>
-            <li><a href="#later"><b>{d.summary.openingSoon}</b>30일 안에 열릴 예상</a></li>
-            <li><Link href="/saved"><b>{d.summary.saved}</b>관심 공고</Link></li>
-          </ul>
+          <Radar forecasts={d.forecasts} open={d.open} today={d.today} anchors={anchors} emptyText={q ? '찾는 공고의 일정이 없어요' : undefined} />
         </div>
       </div>
 
@@ -111,7 +114,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <h2>지금 준비할 것</h2>
           <p className="sub">한 달 안에 준비를 시작해야 하는 공고예요. 장학금은 3주, 공모전은 4주, 교환학생은 8주 전처럼 종류마다 준비 기간을 다르게 잡았어요.</p>
           {d.prepareNow.length ? (
-            <ol className="prep">{d.prepareNow.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} saved={d.savedKeys} />)}</ol>
+            <ol className="prep">{d.prepareNow.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} saved={d.savedKeys} anchor />)}</ol>
           ) : (
             <p className="blank">당장 준비할 예상 공고는 없어요. 아래에서 그다음 일정을 확인하세요.</p>
           )}
@@ -165,7 +168,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           </p>
           {d.open.length ? (
             <>
-              <OpenTable items={allOpen ? d.open : d.open.slice(0, OPEN_SHOWN)} today={d.today} back={back} saved={d.savedKeys} />
+              <OpenTable items={shownOpen} today={d.today} back={back} saved={d.savedKeys} anchor />
               {!allOpen && d.open.length > OPEN_SHOWN && (
                 <p className="more"><Link href={params({ open: 'all' }) + '#open'} scroll={false}>접수 중인 공고 {d.open.length}건 전부 보기</Link></p>
               )}
@@ -181,7 +184,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <h2>그다음 예상 공고</h2>
           <p className="sub">모집·신청 공고 가운데 2년 이상 같은 시기에 올라온 것만 예상해요. 결과 발표나 회의록처럼 준비할 필요가 없는 공고는 빼요. 공고 {d.counts.postings}건 중 {one ? `${CATEGORIES[one]} ` : ''}반복 모집 {d.counts.series}개를 찾았어요.</p>
           {later.length ? (
-            <ol className="prep">{later.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} saved={d.savedKeys} />)}</ol>
+            <ol className="prep">{later.map((f) => <PrepRow key={f.seriesKey + f.schoolId} f={f} today={d.today} back={back} saved={d.savedKeys} anchor />)}</ol>
           ) : (
             <p className="blank">
               {q ? '찾는 공고의 예상 일정이 없어요.' : <>예상할 수 있는 반복 모집이 아직 없어요. 같은 공고가 2년 이상 기록돼야 예상할 수 있어요. 게시판별로 몇 년 치를 읽었는지는 <Link href="/sources">외부 공고</Link>와 <Link href="/school">우리 학교</Link>에서 확인할 수 있어요.</>}
@@ -189,10 +192,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           )}
         </section>}
 
-        <details className="year">
-          <summary>앞으로 12개월 한눈에 보기</summary>
-          <Ribbon forecasts={d.forecasts} open={d.open} today={d.today} />
-        </details>
       </div>
     </>
   );

@@ -2,10 +2,10 @@ import Link from 'next/link';
 import { SAVED_STATUS, type SavedStatus } from '@/lib/db.ts';
 import { myId } from '@/lib/me.ts';
 import { schoolName } from '@/lib/schools.ts';
-import { CATEGORIES, daysBetween } from '@/lib/text.ts';
+import { daysBetween } from '@/lib/text.ts';
 import { currentSchool, dashboard, parseCats, prepDate, type Tracked } from '@/lib/view.ts';
 import { editSaved, toggleSaved } from '../actions.ts';
-import { Flash, md } from '../ui.tsx';
+import { Chip, Flash, md } from '../ui.tsx';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,10 +42,10 @@ export default async function SavedPage({ searchParams }: { searchParams: Promis
                   </div>
                   <div className="what">
                     <h3>{t.url ? <a href={t.open?.url ?? t.url} target="_blank" rel="noreferrer">{t.open?.title ?? t.title}</a> : t.title}</h3>
-                    <span className="from">
-                      {t.schoolId ? schoolName(t.schoolId) + ' · ' : ''}
-                      {t.open ? CATEGORIES[t.open.category] : t.forecast ? CATEGORIES[t.forecast.category] : '모집 기록'}
-                    </span>
+                    <p className="from">
+                      {t.open ? <Chip c={t.open.category} /> : t.forecast ? <Chip c={t.forecast.category} /> : '모집 기록'}
+                      {t.schoolId && <span>{schoolName(t.schoolId)}</span>}
+                    </p>
                     <form action={editSaved} className="progress">
                       <input type="hidden" name="key" value={t.seriesKey} />
                       <input type="hidden" name="school" value={t.schoolId ?? ''} />
@@ -114,8 +114,8 @@ function State({ t, today }: { t: Tracked; today: string }) {
         <b>{f.late ? '예상 기간 지남' : toOpen > 0 ? `${toOpen}일 뒤` : '예상 기간'}</b>
         <small>
           {f.late ? '공고를 아직 못 찾았어요' : toOpen > 0 ? `예상 공고 ${md(f.start)}부터` : `${md(f.end)}까지 올라올 것으로 예상`}
-          {!f.late && toPrep > 0 ? ` · 준비 시작 ${md(prepDate(f))}` : ''}
         </small>
+        {!f.late && toPrep > 0 && <small>준비 시작 {md(prepDate(f))}</small>}
         {mine}
       </>
     );
